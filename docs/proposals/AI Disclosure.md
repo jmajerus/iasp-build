@@ -62,8 +62,9 @@ provenance:
   contributors:
     - "John Majerus"
     - { name: "Claude", model: "Claude Opus 5.5" }
-    - "Codex (gpt-6-sol)"
-    - { name: "Spark", kind: generative }   # not in the vocabulary yet
+    - "Codex (gpt-6-sol)"                  # vendor id, validated against the notations
+    - "Cursor (Grok 4.7)"
+    - { name: "NewTool", kind: generative }  # not in the vocabulary yet
   reviewedBy: "Jane Editor"                  # optional, human credit, not a contributor
 ```
 
@@ -81,7 +82,7 @@ Kind and model are derived from two terminology-mcp schemes. Concept Clusters' l
 | Scheme | Holds | Shape | Seeded from |
 |--------|-------|-------|-------------|
 | `generative-systems` | Products credited or seen as clients: Claude, Claude Code, Codex, Cursor, ZCode, Kilo Code, Gemini CLI, Muse Code, ChatGPT, Gemini, GitHub Copilot, Muse | Tree: providers → systems. The slug is Concept Clusters' client id, frozen. | `concept-clusters/modules/authoringHosts.js` (12) |
-| `generative-models` | Models curated for credit or reported by clients | Tree: makers → model lines → versions (e.g. Anthropic → Claude Opus → Claude Opus 5.5) | Concept Clusters' live `authoring_model_suggestions` table (49 rows; see open questions) |
+| `generative-models` | Models curated for credit or reported by clients | Tree: makers → model lines → versions (e.g. Anthropic → Claude Opus → Claude Opus 5.5; xAI → Grok → Grok 4.7; Meta → Muse Spark → Muse Spark 2.0) | Concept Clusters' live `authoring_model_suggestions` table (49 rows) |
 
 The two are deliberately separate schemes, because one model runs under several systems (GPT-6 under Codex and Cursor; Claude Opus under five). The scheme itself says whether a term is a system or a model.
 
@@ -198,7 +199,7 @@ Nothing is written beside the outputs. Any machine-readable form goes inside the
 | Need | Source | Status | What we take |
 |------|--------|--------|--------------|
 | Contributor model | Concept Clusters provenance | In use | `provenance`, `collaboration`, `contributors`, `reviewedBy`, credit-line templates, validation rules |
-| Known systems and models | terminology-mcp `generative-systems` / `generative-models`, seeded from Concept Clusters | Designed, not yet created | Kind derivation, model matching, vendor-id notations |
+| Known systems and models | terminology-mcp `generative-systems` / `generative-models`, seeded from Concept Clusters | Approved; being created | Kind derivation, model matching, vendor-id notations |
 | What a contributor did | CRediT; GAIDeT (Suchikova et al., *Accountability in Research*, 2025) | Standard (CRediT); peer-reviewed taxonomy (GAIDeT) | Role names (phase 3) |
 | How much AI did | Xexéo, "A Faceted Proposal for Transparent Attribution of AI-Assisted Text Production" (arXiv 2604.25346, 2026) | Single-author position paper | Optional `extent` (phase 3) |
 | Commit-level record | Linux kernel and Fedora contribution policies | In use | `Assisted-by:` trailer |
@@ -215,16 +216,19 @@ Deliberately **not** adopted yet:
 - Known-systems list: Concept Clusters' list, hosted upstream in terminology-mcp.
 - Collaboration modes: in the shared provenance JSON Schema, not terminology.
 - Mixed-contributor default: `humanPrimary` in iasp-build and iasp-mcp.
+- Grok: Cursor is the system and Grok (by xAI) the separately selected model, so a credit reads "Cursor (Grok 4.7)". "Cursor Grok 4.x" is kept as an altLabel.
+- Spark: Muse Spark 1.3 / 2.0, by Meta. "Spark 1.3/2.0" are altLabels.
+- GLM: by Z.ai, in our usage.
+- Model ids: predefined in `generative-models` as notations and validated by consumers. An unknown id warns and never silently matches.
+- Upstream: terminology-mcp is the central model table. Models are added there, not in per-client editors. Concept Clusters' model table becomes a follower (switch-over is follow-up work in Concept Clusters).
+- Both schemes are approved for creation (2026-11-24).
 
 ## Open questions
 
-1. **Grok:** is "Cursor Grok 4.5–4.7" xAI's Grok served through Cursor (maker xAI, label "Grok 4.7", with the Cursor form as an altLabel) or a Cursor-specific variant (maker Cursor)?
-2. **Spark 1.3 / 2.0:** who makes it? It stays out of the seed until that's known, and Concept Clusters keeps it locally meanwhile.
-3. **GLM's maker:** confirm that Zhipu AI and Z.ai are the same company, so GLM goes under Z.ai with "Zhipu AI" as an altLabel.
-4. **Vendor-id notation namespace:** mint a datatype IRI under id.linkcite.org, or use a `urn:`?
-5. **Concept Clusters migration:** should its model table become a follower of `generative-models`? Adding a model on its admin page would then become a terminology proposal. Automated proposals from its Worker need Cloudflare Access service-token support in terminology-mcp first.
-6. **Placement default:** is `none` right, or should a statement or credit line print on the copyright page by default once set?
-7. **EPUB contributor metadata:** EPUB can list contributors (`dc:contributor`) with MARC relator roles, but there is no relator code for a generative system. Should generative contributors appear there with a generic role, or stay out of package metadata until a standard code exists?
+1. **Vendor-id notation namespace:** whatever terminology-mcp uses by convention, to be confirmed.
+2. **Concept Clusters switch-over:** following `generative-models`, and service-token support in terminology-mcp so its Worker can propose models. This is follow-up work, scheduled separately.
+3. **Placement default:** is `none` right, or should a statement or credit line print on the copyright page by default once set?
+4. **EPUB contributor metadata:** EPUB can list contributors (`dc:contributor`) with MARC relator roles, but there is no relator code for a generative system. Should generative contributors appear there with a generic role, or stay out of package metadata until a standard code exists?
 
 ## Sources
 
