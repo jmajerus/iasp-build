@@ -3,14 +3,14 @@
 *Status, 2026-11-24:*
 
 - *Phase 1 (`ai-disclosure.statement`) is implemented; see Build Pipeline → AI Disclosure Statement.*
-- *Phase 2 (`provenance`) is proposed here.*
+- *Phase 2 (`provenance`) is proposed here, coordinated with iasp-mcp and terminology-mcp.*
 - *Phase 3 (roles, extent) is deferred.*
 
 ## Problem
 
 iasp-build has no general way to record who contributed to a work, human or generative.
 
-- Articles can carry an `articles/<name>.ai.json` sidecar (turn counts, template lines), but only the Ghost export reads it.
+- Articles can carry an `articles/<name>.ai.json` sidecar (turn counts, template lines). iasp-build's Ghost export and iasp-mcp's `ai_disclosure` tool read it.
 - Books and annexes have only a hand-written disclosure page, or the phase 1 statement.
 - Nothing structured or machine-readable is recorded.
 
@@ -24,7 +24,7 @@ AI disclosure is then a view onto `provenance`: a hand-written statement, or a c
 
 ## Reference model: Concept Clusters
 
-Concept Clusters already uses this model in production (`concept-clusters/docs/PROVENANCE-STAMPS.md`, `modules/authoringProvenance.js`). iasp-build adopts its shape and names, so both projects speak the same vocabulary.
+Concept Clusters already uses this model in production (`concept-clusters/docs/PROVENANCE-STAMPS.md`, `modules/authoringProvenance.js`). iasp-build adopts its shape and names, so the projects speak the same vocabulary.
 
 What Concept Clusters does:
 
@@ -47,7 +47,7 @@ What Concept Clusters does:
 | Phase | Records | Honest today? |
 |-------|---------|---------------|
 | 1 (implemented) | `ai-disclosure.statement`: prose and where to print it | Yes. It states what is known. |
-| 2 (this proposal) | `provenance`: which systems took part, and the overall collaboration mode | Yes. Naming the systems used and the overall balance needs no per-passage record. |
+| 2 (this proposal) | `provenance`: which systems and models took part, and the overall collaboration mode | Yes. Naming the systems used and the overall balance needs no per-passage record. |
 | 3 (deferred) | Per-contributor `roles` and `extent` | Only once contributions are recorded as work happens |
 
 ## Phase 2: `provenance`
@@ -61,41 +61,93 @@ provenance:
   collaboration: humanPrimary
   contributors:
     - "John Majerus"
-    - { name: "Claude", model: "Opus 5.5" }
-    - "ChatGPT"
-  reviewedBy: "Jane Editor"     # optional, human credit, not a contributor
+    - { name: "Claude", model: "Claude Opus 5.5" }
+    - "Codex (gpt-6-sol)"
+    - { name: "Spark", kind: generative }   # not in the vocabulary yet
+  reviewedBy: "Jane Editor"                  # optional, human credit, not a contributor
 ```
 
 | Field | Meaning |
 |-------|---------|
-| `collaboration` | `human`, `humanPrimary`, `aiPrimary` or `ai`, as in Concept Clusters, with the same validation |
+| `collaboration` | `human`, `humanPrimary`, `aiPrimary` or `ai`, with Concept Clusters' validation |
 | `contributors` | Ordered list of names, or `{name, model?, reasoning?, kind?}` entries. Humans and generative systems mix freely. |
-| `kind` | Optional: `human` or `generative`. iasp-build has no host registry, so it derives the kind from a short built-in list of well-known systems (Claude, ChatGPT, Gemini, Copilot and others). `kind` overrides that for anything else. |
+| `contributors[].kind` | Optional `human` or `generative`; it overrides the derived kind |
 | `reviewedBy` | Optional human credit, kept separate from contributors |
 
-If `collaboration` is omitted, it is inferred: humans only gives `human`, generative only gives `ai`, and a mix gives `humanPrimary`. Concept Clusters defaults a mix to `aiPrimary`, because its documents usually start as agent drafts. For a manuscript the author drives, `humanPrimary` is the honest default. This is the one deliberate difference in the shared vocabulary.
+### Shared vocabularies (terminology-mcp)
 
-A build warns, rather than fails, on contradictions and on `author` names that are missing from `contributors`.
+Kind and model are derived from two terminology-mcp schemes. Concept Clusters' lists are the source they are seeded from.
+
+| Scheme | Holds | Shape | Seeded from |
+|--------|-------|-------|-------------|
+| `generative-systems` | Products credited or seen as clients: Claude, Claude Code, Codex, Cursor, ZCode, Kilo Code, Gemini CLI, Muse Code, ChatGPT, Gemini, GitHub Copilot, Muse | Tree: providers → systems. The slug is Concept Clusters' client id, frozen. | `concept-clusters/modules/authoringHosts.js` (12) |
+| `generative-models` | Models curated for credit or reported by clients | Tree: makers → model lines → versions (e.g. Anthropic → Claude Opus → Claude Opus 5.5) | Concept Clusters' live `authoring_model_suggestions` table (49 rows; see open questions) |
+
+The two are deliberately separate schemes, because one model runs under several systems (GPT-6 under Codex and Cursor; Claude Opus under five). The scheme itself says whether a term is a system or a model.
+
+Collaboration modes are **not** a terminology scheme. Their meaning is validation logic, so the enum lives in the shared provenance JSON Schema, versioned with iasp-build.
+
+**Matching**, done by one small shared matcher against the snapshot:
+
+- The contributor name matches a depth-1 term (a system) of `generative-systems`. Provider terms never match, so "Anthropic" in a list isn't read as a system.
+- A `"System (…)"` tail, or the `model` field, matches `generative-models`, case-insensitively, by prefLabel, then altLabel, then notation.
+- Vendor model ids such as `gpt-6-luna` are stored as **notations**, not altLabels, so every consumer can drop its own slug-to-label mapping.
+- Retired terms still match, so a 2026 manuscript crediting a retired system stays generative.
+
+**Vocabulary rules** (written down in both schemes):
+
+- Renaming a system or model keeps the old label as an altLabel.
+- Retired terms stay matchable.
+- Slugs don't change.
+
+**Fails open, so warn.** A name that the snapshot doesn't know is read as human. The build therefore warns, but doesn't fail:
+
+- on names that look generative (a `(…)` model suffix) but match nothing;
+- on `collaboration` contradictions;
+- on `author` names missing from `contributors`.
+
+Explicit `kind` fixes the first case without waiting for a vocabulary update.
+
+**Consumption.** iasp-build vendors a snapshot of both schemes as package data, taken from `/api/state` at release, with the snapshot's `log` and `version`. Builds never need the network. An optional refresh script follows `/api/changes` and, when run from the LAN, reports progress. Concept Clusters and iasp-mcp can follow live.
+
+### Defaults and naming conventions
+
+- If `collaboration` is omitted, it is inferred: humans only gives `human`, generative only gives `ai`, and a mix gives `humanPrimary`. That default applies to books and articles alike, in iasp-build and iasp-mcp. Concept Clusters defaults a mix to `aiPrimary` because its documents start as agent drafts; this is the one deliberate difference.
+- Metadata keys are kebab-case (`ai-disclosure`, `technical-note`). Enum values follow Concept Clusters' camelCase (`humanPrimary`). The legacy `.ai.json` fields stay snake_case (`ai_disclosure`) and are not extended.
+- The name `provenance` also appears in iasp-mcp for quote-to-source binding (`provenance-manifest`, a `render_document` result field). The keys differ, so nothing collides. Docs in both repos note the overlap.
 
 ### Relation to `ai-disclosure`
 
-`ai-disclosure` keeps only what to print and where:
+`ai-disclosure` keeps what to print and where:
 
 ```yaml
 ai-disclosure:
-  placement: copyright          # copyright | titlepage | none (default)
+  placement: copyright          # copyright | titlepage | inline | none (default)
   statement: |                  # optional; overrides the generated credit line
     ...
+  technical-note: "Published via the IASP build pipeline."   # optional
 ```
 
-- If `statement` is set, it is printed exactly as now (phase 1, unchanged).
-- If `statement` is absent and `provenance` has generative contributors, a credit line is generated with Concept Clusters' templates. For example, "By John Majerus, with drafting assistance from Claude and ChatGPT". The template wording is configurable.
-- If `provenance` has no generative contributors and there is no statement, nothing is printed.
+| Field | Meaning |
+|-------|---------|
+| `placement` | `copyright` and `titlepage` for books (phase 1), `inline` for the article disclosure box in Ghost/Markdown output, `none` to print nothing |
+| `statement` | Printed exactly as written (phase 1) |
+| `technical-note` | A pipeline credit, which isn't attribution. It is printed after the statement, in the same block. |
+
+What gets printed, in order of precedence:
+
+1. `ai-disclosure.statement` from metadata or front matter.
+2. The legacy `.ai.json` `ai_disclosure` text, read-only during the transition.
+3. A credit line generated from `provenance` with Concept Clusters' templates (wording configurable), when it has generative contributors.
+4. Otherwise, nothing.
 
 ### Profiles and articles
 
 - A profile's metadata file **replaces** `provenance` rather than merging it, because pandoc does not merge lists. An annex with different contributors sets its own `provenance`; shared entries are repeated.
-- Articles use front-matter `provenance` like any other work. The `.ai.json` sidecar keeps working for existing articles but is superseded. The Ghost exporter reads front matter first.
+- Articles use front-matter `provenance` and `ai-disclosure` like any other work.
+  - The `.ai.json` sidecar is deprecated and read-only. iasp-mcp's tool would write front matter instead.
+  - Its turn-count fields end with it and are not carried into `provenance`.
+  - iasp-mcp's front-matter reader is flat `key: value` only, so it needs a real YAML parser first.
 
 ## Authors and contributors
 
@@ -121,7 +173,7 @@ provenance:
   collaboration: humanPrimary
   contributors:
     - { name: "John Majerus", roles: [conceptualization, drafting, editing, review] }
-    - { name: "Claude", model: "Opus 5.5", roles: [drafting, editing, structure], extent: "F3 G4 E3" }
+    - { name: "Claude", model: "Claude Opus 5.5", roles: [drafting, editing, structure], extent: "F3 G4 E3" }
 ```
 
 | Field | Meaning | Borrowed from |
@@ -129,7 +181,7 @@ provenance:
 | `roles` | What this contributor did (conceptualization, drafting, editing, translation, structure, literature-search, data-analysis, code, ideation, review) | CRediT roles, extended with GAIDeT's delegated tasks |
 | `extent` | How much a generative contributor did, e.g. `F3 G4 E3` | Xexéo's Form / Generation / Evaluation facets |
 
-Proposed for Concept Clusters too, so the shared shape grows in both places.
+Proposed for Concept Clusters too, so the shared shape grows in both places. If the roles need IRIs, they would be another terminology scheme.
 
 ## Audit record: commits
 
@@ -146,6 +198,7 @@ Nothing is written beside the outputs. Any machine-readable form goes inside the
 | Need | Source | Status | What we take |
 |------|--------|--------|--------------|
 | Contributor model | Concept Clusters provenance | In use | `provenance`, `collaboration`, `contributors`, `reviewedBy`, credit-line templates, validation rules |
+| Known systems and models | terminology-mcp `generative-systems` / `generative-models`, seeded from Concept Clusters | Designed, not yet created | Kind derivation, model matching, vendor-id notations |
 | What a contributor did | CRediT; GAIDeT (Suchikova et al., *Accountability in Research*, 2025) | Standard (CRediT); peer-reviewed taxonomy (GAIDeT) | Role names (phase 3) |
 | How much AI did | Xexéo, "A Faceted Proposal for Transparent Attribution of AI-Assisted Text Production" (arXiv 2604.25346, 2026) | Single-author position paper | Optional `extent` (phase 3) |
 | Commit-level record | Linux kernel and Fedora contribution policies | In use | `Assisted-by:` trailer |
@@ -156,17 +209,28 @@ Deliberately **not** adopted yet:
 - any schema.org property (none exists; the issue is still open);
 - EPUB-specific AI metadata (none found).
 
+## Decisions
+
+- Key name: `provenance`, matching Concept Clusters; the overlap with iasp-mcp is documented.
+- Known-systems list: Concept Clusters' list, hosted upstream in terminology-mcp.
+- Collaboration modes: in the shared provenance JSON Schema, not terminology.
+- Mixed-contributor default: `humanPrimary` in iasp-build and iasp-mcp.
+
 ## Open questions
 
-1. **Default collaboration:** is `humanPrimary` the right inferred default for a mix in manuscripts, given that Concept Clusters uses `aiPrimary`?
-2. **Known-systems list:** keep a small built-in list, or share Concept Clusters' host registry, for example as a published JSON file?
-3. **Credit-line templates:** reuse Concept Clusters' wording exactly, or adapt it for books ("with drafting assistance from …" vs "Drafted with …")?
-4. **Placement default:** is `none` right, or should a statement or credit line print on the copyright page by default once set?
-5. **EPUB contributor metadata:** EPUB can list contributors (`dc:contributor`) with MARC relator roles, but there is no relator code for a generative system. Should generative contributors appear there with a generic role, or stay out of package metadata until a standard code exists?
+1. **Grok:** is "Cursor Grok 4.5–4.7" xAI's Grok served through Cursor (maker xAI, label "Grok 4.7", with the Cursor form as an altLabel) or a Cursor-specific variant (maker Cursor)?
+2. **Spark 1.3 / 2.0:** who makes it? It stays out of the seed until that's known, and Concept Clusters keeps it locally meanwhile.
+3. **GLM's maker:** confirm that Zhipu AI and Z.ai are the same company, so GLM goes under Z.ai with "Zhipu AI" as an altLabel.
+4. **Vendor-id notation namespace:** mint a datatype IRI under id.linkcite.org, or use a `urn:`?
+5. **Concept Clusters migration:** should its model table become a follower of `generative-models`? Adding a model on its admin page would then become a terminology proposal. Automated proposals from its Worker need Cloudflare Access service-token support in terminology-mcp first.
+6. **Placement default:** is `none` right, or should a statement or credit line print on the copyright page by default once set?
+7. **EPUB contributor metadata:** EPUB can list contributors (`dc:contributor`) with MARC relator roles, but there is no relator code for a generative system. Should generative contributors appear there with a generic role, or stay out of package metadata until a standard code exists?
 
 ## Sources
 
-- Concept Clusters: `docs/PROVENANCE-STAMPS.md`, `docs/AUTHORING-REFERENCE.md` (Provenance), `modules/authoringProvenance.js`, `modules/authoringSettings.js`
+- Concept Clusters: `docs/PROVENANCE-STAMPS.md`, `docs/AUTHORING-REFERENCE.md` (Provenance), `modules/authoringProvenance.js`, `modules/authoringHosts.js`, `modules/authoringModelSuggestions.js`; D1 tables `authoring_model_suggestions`, `draft_assistance_stamps`
+- terminology-mcp: `docs/following-changes.md`; scheme designs from the terminology-mcp session, 2026-11-24
+- iasp-mcp: `src/ghost.ts` (`AiDisclosureMetadata`, `extractFrontmatter`), `src/mcp.ts` (`ai_disclosure` tool), `src/provenance.ts`
 - COPE position statement on authorship and AI tools: https://publicationethics.org/cope-position-statements/ai-author
 - US Copyright Office, Copyright and Artificial Intelligence: https://www.copyright.gov/ai/
 - *Thaler v. Perlmutter*, D.C. Cir. 2025 (human authorship requirement upheld)
