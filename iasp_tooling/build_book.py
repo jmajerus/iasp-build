@@ -1028,7 +1028,6 @@ def render_titlepage_notice(target: str) -> str | None:
     return render_metadata_fragment(writer, [f"iasp-titlepage-notice-target={target}"])
 
 
-AI_DISCLOSURE_FORMAT = "iasp-ai-disclosure/0.1"
 AI_DISCLOSURE_INCLUDE = BUILD_DIR / "ai-disclosure.md"
 
 
@@ -1042,15 +1041,6 @@ def render_ai_disclosure(writer: str, placement: str = "any") -> str | None:
     return render_metadata_fragment(
         writer,
         ["iasp-fragment-source=ai-disclosure", f"iasp-fragment-placement={placement}"],
-    )
-
-
-def ai_disclosure_placement() -> str | None:
-    """Return the configured placement (``none`` by default), or None if unset."""
-
-    return render_metadata_fragment(
-        "plain",
-        ["iasp-fragment-source=ai-disclosure", "iasp-fragment-field=placement"],
     )
 
 
@@ -1187,37 +1177,6 @@ def prepare_ai_disclosure_include() -> None:
         AI_DISCLOSURE_INCLUDE.write_text(text, encoding="utf-8")
     if fragment:
         print(f"-- Wrote ai-disclosure statement for inclusion: {AI_DISCLOSURE_INCLUDE.relative_to(ROOT)}")
-
-
-def ai_disclosure_sidecar_path(output_path: Path) -> Path:
-    return output_path.with_name(f"{output_path.stem.removesuffix('-print')}.ai-disclosure.json")
-
-
-def write_ai_disclosure_sidecar(output_path: Path) -> None:
-    """Write ``<basename>.ai-disclosure.json`` beside a build output.
-
-    Removes a stale sidecar when no statement is configured.
-    """
-
-    sidecar = ai_disclosure_sidecar_path(output_path)
-    statement = render_ai_disclosure("markdown")
-    if not statement:
-        try:
-            sidecar.unlink()
-        except FileNotFoundError:
-            pass
-        return
-
-    payload = {
-        "format": AI_DISCLOSURE_FORMAT,
-        "statement": statement,
-        "statement_text": render_ai_disclosure("plain") or "",
-        "placement": ai_disclosure_placement() or "none",
-        "build-profile": PROFILE.name if PROFILE else "default",
-    }
-    sidecar.parent.mkdir(parents=True, exist_ok=True)
-    sidecar.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"-- Wrote {sidecar.name}")
 
 
 def append_catalog_collections_filter(cmd: list[str]) -> None:
@@ -2094,7 +2053,6 @@ def build_epub(use_filter: bool = True) -> None:
     run(cmd)
     repair_epub_navigation(EPUB_OUT)
     apply_epub_titlepage_notice(EPUB_OUT)
-    write_ai_disclosure_sidecar(EPUB_OUT)
     maybe_run_epubcheck(EPUB_OUT)
 
 
@@ -2606,7 +2564,6 @@ def build_pdf(use_filter: bool = True, pdfmode: str | None = None) -> None:
     cmd += ["-o", str(out_path)]
     run(cmd)
     optimize_pdf(out_path)
-    write_ai_disclosure_sidecar(out_path)
     update_page_count_cache(out_path, pdfmode or "screen")
     
     # For KDP print builds, run fast pre-submission checks and warn on tier changes

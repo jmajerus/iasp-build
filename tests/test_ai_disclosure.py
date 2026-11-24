@@ -69,13 +69,12 @@ def test_placement_selects_where_statement_renders(tmp_path, placement_line, wan
 
 
 @requires_pandoc
-def test_placement_field_and_unknown_placement_warning(tmp_path):
-    ok = _render(tmp_path, "ai-disclosure:\n" + STATEMENT + "  placement: titlepage\n", "plain", "iasp-fragment-field=placement")
-    assert ok.stdout.strip() == "titlepage"
-
-    bad = _render(tmp_path, "ai-disclosure:\n" + STATEMENT + "  placement: footer\n", "plain", "iasp-fragment-field=placement")
-    assert bad.stdout.strip() == "none"
-    assert "unknown placement 'footer'" in bad.stderr
+def test_unknown_placement_warns_and_prints_nowhere(tmp_path):
+    metadata = "ai-disclosure:\n" + STATEMENT + "  placement: footer\n"
+    for wanted in ("copyright", "titlepage"):
+        result = _render(tmp_path, metadata, "plain", f"iasp-fragment-placement={wanted}")
+        assert result.stdout.strip() == ""
+        assert "unknown placement 'footer'" in result.stderr
 
 
 @requires_pandoc
@@ -223,12 +222,9 @@ def test_copyright_and_titlepage_placements_end_to_end(tmp_path):
     assert "COPYRIGHT-PAGE" in body
     assert '<div class="ai-disclosure">' in body
     assert '<a href="https://example.org/ai">policy</a>' in body
-    sidecar = json.loads((root / "build" / "manuscript.ai-disclosure.json").read_text(encoding="utf-8"))
-    assert sidecar["format"] == "iasp-ai-disclosure/0.1"
-    assert sidecar["placement"] == "copyright"
-    assert sidecar["build-profile"] == "default"
-    assert "[policy](https://example.org/ai)" in sidecar["statement"]
-    assert "policy" in sidecar["statement_text"] and "](" not in sidecar["statement_text"]
+    # No files are written next to the outputs.
+    written = [p.name for p in (root / "build").rglob("*ai-disclosure*")]
+    assert written == ["ai-disclosure.md"]
 
     # The annex places its statement on the title page; the shared include
     # renders empty instead of an error.
@@ -238,20 +234,16 @@ def test_copyright_and_titlepage_placements_end_to_end(tmp_path):
     assert "ai-disclosure" not in body
     assert "could not be" not in body
     assert (root / "build" / "ai-disclosure.md").read_text(encoding="utf-8") == ""
-    assert json.loads((root / "build" / "annexes" / "annex1.ai-disclosure.json").read_text())["placement"] == "titlepage"
+    assert not any("ai-disclosure" in p.name for p in (root / "build" / "annexes").iterdir())
 
 
 @requires_pandoc
-def test_absent_key_changes_nothing_and_clears_stale_sidecar(tmp_path):
+def test_absent_key_changes_nothing(tmp_path):
     root = tmp_path / "project"
     _write_project(root, main_disclosure=None, annex_disclosure=None)
-    stale = root / "build" / "manuscript.ai-disclosure.json"
-    stale.parent.mkdir(parents=True)
-    stale.write_text("{}", encoding="utf-8")
 
     log = _build(root, "default")
     title, body = _epub(root / "build" / "manuscript.epub")
     assert "ai-disclosure" not in title and "ai-disclosure" not in body
     assert "could not be" not in body
-    assert not stale.exists()
     assert "ai-disclosure" not in log

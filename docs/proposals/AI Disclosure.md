@@ -8,7 +8,7 @@ iasp-build has no general way to say how generative AI contributed to a work.
 
 - Articles can carry an `articles/<name>.ai.json` sidecar (turn counts, template lines), but only the Ghost export reads it.
 - Books and annexes have nothing, so disclosure is a hand-written front-matter page.
-- Nothing machine-readable leaves the build.
+- Nothing machine-readable is recorded in the outputs.
 
 There is no adopted standard to implement yet. The principles are settled: AI is not an author, and its use must be disclosed (ICMJE, COPE). But the vocabularies for describing that use are still proposals. So the aim is a **small, provisional format** that borrows from the leading proposals and can be mapped onto a standard later.
 
@@ -59,8 +59,7 @@ If the key is absent, builds don't change.
 1. **Printed statement.**
    - `placement: titlepage` reuses the `titlepage-notice` machinery: small and centered in the PDF, a `<div class="ai-disclosure">` in the EPUB.
    - `placement: copyright` emits a Markdown fragment that the copyright page can include, for example `::: {.include path="build/ai-disclosure.md"}`. Authors keep control of the surrounding page.
-2. **Machine-readable sidecar.** Each build writes `ai-disclosure.json` next to its outputs (for example `build/annexes/<basename>.ai-disclosure.json`), holding `statement` and `format: "iasp-ai-disclosure/0.1"`.
-3. **Articles.** The Ghost exporter uses `ai-disclosure.statement` when it is present, and keeps reading the old sidecar fields (`turns`, `ai_disclosure`, `technical_note`) so existing articles still work.
+2. **Articles.** The Ghost exporter uses `ai-disclosure.statement` when it is present, and keeps reading the old sidecar fields (`turns`, `ai_disclosure`, `technical_note`) so existing articles still work.
 
 ## Deferred: structured fields
 
@@ -72,7 +71,7 @@ These are for a later phase. They assume contributions are recorded as work happ
 | `tasks` | What was delegated (drafting, editing, translation, structure, literature-search, data-analysis, code, ideation) | GAIDeT |
 | `extent` | How much AI did, e.g. `F3 G4 E3` | Xexéo's Form / Generation / Evaluation facets |
 
-When they're added, the sidecar would carry them and could point to the borrowed taxonomies. `update_ai_turns.py` would gain `--extent` and `--task`.
+When they're added, a machine-readable form could carry them and point to the borrowed taxonomies. It would go inside the outputs (EPUB package metadata, PDF XMP), not in separate files beside them; no separate disclosure files are written. `update_ai_turns.py` would gain `--extent` and `--task`.
 
 ## Commits
 

@@ -249,7 +249,7 @@ The value is Markdown. Links are live in both PDF and EPUB, and several paragrap
 
 ### AI Disclosure Statement
 
-`ai-disclosure` records an author-written statement about how generative AI was used. iasp-build can print it on the copyright page or the title page, and writes it to a small JSON file next to each build. Only the statement is supported for now; see [the proposal](proposals/AI%20Disclosure.md) for structured fields planned later.
+`ai-disclosure` records an author-written statement about how generative AI was used. iasp-build can print it on the copyright page or the title page. Only the statement is supported for now; see [the proposal](proposals/AI%20Disclosure.md) for structured fields planned later.
 
 ```yaml
 ai-disclosure:
@@ -263,7 +263,7 @@ ai-disclosure:
 | Field | Meaning |
 |-------|---------|
 | `statement` | Markdown prose, printed exactly as written. Formatting and links are kept. |
-| `placement` | `copyright`: available for inclusion (see below). `titlepage`: printed on the generated title page. `none` (default): not printed, only written to the JSON file. |
+| `placement` | `copyright`: available for inclusion (see below). `titlepage`: printed on the generated title page. `none` (default): not printed. |
 
 A bare `ai-disclosure: "…"` string is accepted as a statement with placement `none`.
 
@@ -277,20 +277,6 @@ A bare `ai-disclosure: "…"` string is accepted as a statement with placement `
 The file is rewritten on every build. It is empty when the active profile has no statement with `placement: copyright`, so an include in a shared file renders nothing in those builds instead of an error.
 
 **Title page.** The statement is printed below the `titlepage-notice` (if any), using the same styling and the same mechanism: the PDF `\maketitle` page and the EPUB `title_page.xhtml` (as `<div class="ai-disclosure">`). DOCX/RTF have no generated title page, so use `copyright` placement for those.
-
-**JSON file.** EPUB and PDF builds write `<output_basename>.ai-disclosure.json` next to the output:
-
-```json
-{
-  "format": "iasp-ai-disclosure/0.1",
-  "statement": "Markdown source of the statement",
-  "statement_text": "Plain-text version",
-  "placement": "copyright",
-  "build-profile": "default"
-}
-```
-
-A stale file is removed when the statement is no longer set.
 
 If `ai-disclosure` is absent, outputs don't change. The only trace is an empty `build/ai-disclosure.md`.
 

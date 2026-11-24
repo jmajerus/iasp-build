@@ -19,7 +19,6 @@
 --     placement: copyright | titlepage | none   (default none)
 --   `iasp-fragment-placement` selects which placement to render: the
 --   statement renders only if its placement matches, or always with "any".
---   `iasp-fragment-field: placement` renders the placement name instead.
 --   A bare `ai-disclosure: <Markdown>` is a statement with placement none.
 
 local utils = pandoc.utils
@@ -127,10 +126,6 @@ local function render_ai_disclosure(meta)
   local statement, placement = resolve_ai_disclosure(meta)
   if statement == nil then
     return nil
-  end
-  local field = trim(utils.stringify(meta["iasp-fragment-field"] or "")):lower()
-  if field == "placement" then
-    return pandoc.Blocks({ pandoc.Plain({ pandoc.Str(placement) }) })
   end
   local wanted = trim(utils.stringify(meta["iasp-fragment-placement"] or "any")):lower()
   if wanted ~= "any" and wanted ~= placement then
