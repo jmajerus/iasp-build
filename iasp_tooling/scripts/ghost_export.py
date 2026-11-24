@@ -405,6 +405,15 @@ class GhostExporter:
                 line = line.replace("{" + key + "}", value)
             return line
 
+    @staticmethod
+    def _ai_disclosure_statement(metadata: dict[str, object]) -> str | None:
+        value = metadata.get("ai-disclosure")
+        if isinstance(value, dict):
+            value = value.get("statement")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        return None
+
     def _inject_ai_disclosures(self, body: str, metadata: dict[str, object]) -> str:
         if not metadata:
             return body
@@ -413,12 +422,18 @@ class GhostExporter:
         if "AI Disclosure:" in body or "Technical Note:" in body:
             return body
 
-        tokens = self._build_turn_tokens(metadata)
-
         disclosure_lines: list[str] = []
 
+        # `ai-disclosure.statement` (author-written prose, used verbatim) takes
+        # precedence over the legacy `ai_disclosure` turn-count template.
+        statement = self._ai_disclosure_statement(metadata)
+        if statement:
+            disclosure_lines.append(statement)
+
+        tokens = self._build_turn_tokens(metadata)
+
         ai_disclosure = metadata.get("ai_disclosure")
-        if isinstance(ai_disclosure, str) and ai_disclosure.strip():
+        if not statement and isinstance(ai_disclosure, str) and ai_disclosure.strip():
             disclosure_lines.append(self._format_disclosure_line(ai_disclosure.strip(), tokens))
 
         technical_note = metadata.get("technical_note")

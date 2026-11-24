@@ -247,6 +247,53 @@ The value is Markdown. Links are live in both PDF and EPUB, and several paragrap
 - **EPUB**: the notice is inserted as `<div class="titlepage-notice">` at the end of the title-page section in `title_page.xhtml`. It is styled in `styles-epub.css`. pandoc's EPUB title page already prints `rights`, so when the notice is just the `rights` value it is not added a second time.
 - DOCX/RTF outputs are unchanged.
 
+### AI Disclosure Statement
+
+`ai-disclosure` records an author-written statement about how generative AI was used. iasp-build can print it on the copyright page or the title page, and writes it to a small JSON file next to each build. Only the statement is supported for now; see [the proposal](proposals/AI%20Disclosure.md) for structured fields planned later.
+
+```yaml
+ai-disclosure:
+  statement: |
+    Generative AI assistants were used during drafting and editing. All text
+    was reviewed and revised by the author, who takes full responsibility for
+    the content.
+  placement: copyright   # copyright | titlepage | none (default)
+```
+
+| Field | Meaning |
+|-------|---------|
+| `statement` | Markdown prose, printed exactly as written. Formatting and links are kept. |
+| `placement` | `copyright`: available for inclusion (see below). `titlepage`: printed on the generated title page. `none` (default): not printed, only written to the JSON file. |
+
+A bare `ai-disclosure: "…"` string is accepted as a statement with placement `none`.
+
+**Copyright page.** Each build writes the statement to `build/ai-disclosure.md`, wrapped in `::: {.ai-disclosure}`. Include it where it should appear:
+
+```markdown
+::: {.include path="build/ai-disclosure.md"}
+:::
+```
+
+The file is rewritten on every build. It is empty when the active profile has no statement with `placement: copyright`, so an include in a shared file renders nothing in those builds instead of an error.
+
+**Title page.** The statement is printed below the `titlepage-notice` (if any), using the same styling and the same mechanism: the PDF `\maketitle` page and the EPUB `title_page.xhtml` (as `<div class="ai-disclosure">`). DOCX/RTF have no generated title page, so use `copyright` placement for those.
+
+**JSON file.** EPUB and PDF builds write `<output_basename>.ai-disclosure.json` next to the output:
+
+```json
+{
+  "format": "iasp-ai-disclosure/0.1",
+  "statement": "Markdown source of the statement",
+  "statement_text": "Plain-text version",
+  "placement": "copyright",
+  "build-profile": "default"
+}
+```
+
+A stale file is removed when the statement is no longer set.
+
+If `ai-disclosure` is absent, outputs don't change. The only trace is an empty `build/ai-disclosure.md`.
+
 ---
 
 ## Key Scripts
@@ -340,7 +387,8 @@ Supported fields:
 - `turns`: exact integer turn count
 - `turns_fuzzy_min`, `turns_fuzzy_max`: optional fuzzy range bounds
 - `turns_bucket_override`: optional fixed linguistic label (for example, `several`)
-- `ai_disclosure`: disclosure template line
+- `ai-disclosure`: `{"statement": "..."}` (or a plain string). The author-written statement is used exactly as written, in place of the `ai_disclosure` template line. This is the same key the book builds use; see *AI Disclosure Statement*.
+- `ai_disclosure`: disclosure template line (legacy; used when there's no `ai-disclosure` statement)
 - `technical_note`: technical template line
 
 Template placeholders available during export:

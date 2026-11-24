@@ -1,6 +1,6 @@
 # Proposal: AI Disclosure Metadata
 
-*Status: draft for discussion, 2026-11-24. Nothing here is implemented.*
+*Status: phase 1 (statement only) implemented, 2026-11-24; see Build Pipeline → AI Disclosure Statement. The deferred structured fields are not implemented.*
 
 ## Problem
 

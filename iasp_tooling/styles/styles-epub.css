@@ -91,8 +91,10 @@ pre {
   height: 0;
 }
 
-/* Title-page notice injected from the `titlepage-notice` metadata key */
-.titlepage .titlepage-notice {
+/* Title-page notice and AI-disclosure statement injected from the
+   `titlepage-notice` / `ai-disclosure` metadata keys */
+.titlepage .titlepage-notice,
+.titlepage .ai-disclosure {
   margin-top: 2.5em;
   font-size: 0.8em;
   line-height: 1.4;
@@ -100,7 +102,12 @@ pre {
   text-indent: 0;
 }
 
-.titlepage .titlepage-notice p {
+.titlepage .titlepage-notice p,
+.titlepage .ai-disclosure p {
   text-indent: 0;
   margin: 0.4em 0;
+}
+
+.titlepage .titlepage-notice + .ai-disclosure {
+  margin-top: 1em;
 }

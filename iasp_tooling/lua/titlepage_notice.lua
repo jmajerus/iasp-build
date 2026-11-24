@@ -1,18 +1,26 @@
 -- titlepage_notice.lua
--- Helper filter used by build_book.py to render the `titlepage-notice`
--- metadata value as a standalone fragment (LaTeX for PDF, HTML for EPUB).
--- The document body is replaced with the notice; an empty body means
--- "no notice".
+-- Helper filter used by build_book.py to render one metadata value as a
+-- standalone fragment (LaTeX for PDF, HTML for EPUB, Markdown for includes).
+-- The document body is replaced with the value; an empty body means "none".
 --
--- Accepted metadata:
+-- The builder picks the value with `iasp-fragment-source`:
+--
+-- titlepage-notice (default)
 --   titlepage-notice: <Markdown>   render this text
 --   titlepage-notice: rights       reuse the `rights` value
 --   titlepage-notice: true         same as `rights`
 --   titlepage-rights: true         same as `rights` (when titlepage-notice is absent)
+--   With `iasp-titlepage-notice-target: epub`, a notice that is only the
+--   `rights` value renders empty: pandoc's EPUB title page already prints it.
 --
--- When the builder sets `iasp-titlepage-notice-target: epub` and the notice
--- is the `rights` value, the body stays empty: pandoc's EPUB title page
--- already prints `rights`, so injecting it again would duplicate it.
+-- ai-disclosure
+--   ai-disclosure:
+--     statement: <Markdown>
+--     placement: copyright | titlepage | none   (default none)
+--   `iasp-fragment-placement` selects which placement to render: the
+--   statement renders only if its placement matches, or always with "any".
+--   `iasp-fragment-field: placement` renders the placement name instead.
+--   A bare `ai-disclosure: <Markdown>` is a statement with placement none.
 
 local utils = pandoc.utils
 
@@ -82,7 +90,61 @@ local function resolve(meta)
   return nil, false
 end
 
+local AI_PLACEMENTS = { copyright = true, titlepage = true, none = true }
+
+-- Returns (statement, placement) for the ai-disclosure key, or nil.
+local function resolve_ai_disclosure(meta)
+  local node = meta["ai-disclosure"]
+  if node == nil then
+    return nil, nil
+  end
+  local kind = utils.type(node)
+  if kind == "Inlines" or kind == "Blocks" or kind == "string" then
+    return node, "none"
+  end
+  if type(node) ~= "table" then
+    return nil, nil
+  end
+  local statement = node["statement"]
+  if statement == nil or trim(utils.stringify(statement)) == "" then
+    return nil, nil
+  end
+  local placement = "none"
+  if node["placement"] ~= nil then
+    placement = trim(utils.stringify(node["placement"])):lower()
+  end
+  if not AI_PLACEMENTS[placement] then
+    io.stderr:write(
+      "[ai-disclosure] WARNING: unknown placement '" .. placement
+        .. "' (use copyright, titlepage or none); the statement is not printed.\n"
+    )
+    placement = "none"
+  end
+  return statement, placement
+end
+
+local function render_ai_disclosure(meta)
+  local statement, placement = resolve_ai_disclosure(meta)
+  if statement == nil then
+    return nil
+  end
+  local field = trim(utils.stringify(meta["iasp-fragment-field"] or "")):lower()
+  if field == "placement" then
+    return pandoc.Blocks({ pandoc.Plain({ pandoc.Str(placement) }) })
+  end
+  local wanted = trim(utils.stringify(meta["iasp-fragment-placement"] or "any")):lower()
+  if wanted ~= "any" and wanted ~= placement then
+    return nil
+  end
+  return to_blocks(statement)
+end
+
 function Pandoc(doc)
+  local source = trim(utils.stringify(doc.meta["iasp-fragment-source"] or "")):lower()
+  if source == "ai-disclosure" then
+    return pandoc.Pandoc(render_ai_disclosure(doc.meta) or {}, doc.meta)
+  end
+
   local value, from_rights = resolve(doc.meta)
   local target = trim(utils.stringify(doc.meta["iasp-titlepage-notice-target"] or "")):lower()
   local blocks = nil
