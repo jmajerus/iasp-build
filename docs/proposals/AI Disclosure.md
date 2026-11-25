@@ -92,10 +92,10 @@ Collaboration modes are **not** a terminology scheme. Their meaning is validatio
 
 - The contributor name matches a depth-1 term (a system) of `generative-systems`. Provider terms never match, so "Anthropic" in a list isn't read as a system.
 - A `"System (…)"` tail, or the `model` field, matches `generative-models`, case-insensitively, by prefLabel, then altLabel, then notation.
-- Vendor model ids such as `gpt-6-luna` are stored as **notations**, not altLabels, so every consumer can drop its own slug-to-label mapping.
+- Vendor model ids such as `gpt-6-luna` are stored as plain **notations**, not altLabels, so every consumer can drop its own slug-to-label mapping. Match against any notation, whatever its datatype.
 - Retired terms still match, so a 2026 manuscript crediting a retired system stays generative.
 
-**Vocabulary rules** (written down in both schemes):
+**Vocabulary rules.** These are written in `generative-systems`' description. `generative-models` keeps a deliberately simple description, and the same rules apply to it by convention:
 
 - Renaming a system or model keeps the old label as an altLabel.
 - Retired terms stay matchable.
@@ -221,7 +221,7 @@ Deliberately **not** adopted yet:
 - GLM: by Z.ai, in our usage.
 - Model ids: predefined in `generative-models` as notations and validated by consumers. An unknown id warns and never silently matches.
 - Upstream: terminology-mcp is the central model table. Models are added there, not in per-client editors. Concept Clusters' model table becomes a follower (switch-over is follow-up work in Concept Clusters).
-- Model-id notation datatype: `urn:terminology-mcp:datatype:client-model-id`.
+- Model ids: plain notation strings with no custom datatype. `generative-models` is kept simple.
 - Both schemes are live on vocabulary.majerus.us (2026-11-24, server version 670):
   - `generative-systems`: 20 terms (8 providers, 12 systems);
   - `generative-models`: 81 terms (9 makers, 23 model lines, 49 models).
