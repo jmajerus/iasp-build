@@ -61,10 +61,10 @@ provenance:
   collaboration: humanPrimary
   contributors:
     - "John Majerus"
-    - { name: "Claude", model: "Claude Opus 5.5" }
-    - "Codex (gpt-6-sol)"                  # vendor id, validated against the notations
-    - "Cursor (Grok 4.7)"
-    - { name: "NewTool", kind: generative }  # not in the vocabulary yet
+    - { name: "Claude", model: "anthropic/claude-opus-5-5" }
+    - "Codex (gpt-6-sol)"                    # bare vendor id, resolved via models.dev
+    - { name: "Cursor", model: "xai/grok-4.7" }
+    - { name: "NewTool", kind: generative }  # not in generative-systems yet
   reviewedBy: "Jane Editor"                  # optional, human credit, not a contributor
 ```
 
@@ -72,44 +72,55 @@ provenance:
 |-------|---------|
 | `collaboration` | `human`, `humanPrimary`, `aiPrimary` or `ai`, with Concept Clusters' validation |
 | `contributors` | Ordered list of names, or `{name, model?, reasoning?, kind?}` entries. Humans and generative systems mix freely. |
+| `contributors[].model` | The vendor's own model id, ideally qualified by provider as models.dev writes it (`anthropic/claude-opus-5-5`). A bare id (`gpt-6-sol`) or a display name (`Claude Opus 5.5`) is accepted and resolved to the maker. |
+| `contributors[].unlisted` | Optional `true` for a model that models.dev doesn't list yet; it silences the warning |
 | `contributors[].kind` | Optional `human` or `generative`; it overrides the derived kind |
 | `reviewedBy` | Optional human credit, kept separate from contributors |
 
-### Shared vocabularies (terminology-mcp)
+### Identifiers: reuse, don't maintain
 
-Kind and model are derived from two terminology-mcp schemes. Concept Clusters' lists are the source they are seeded from.
+iasp-build should not depend on a hand-curated list of models. Models change monthly, and somebody would have to keep the list current indefinitely. So identifiers come from sources other people already maintain:
 
-| Scheme | Holds | Shape | Seeded from |
-|--------|-------|-------|-------------|
-| `generative-systems` | Products credited or seen as clients: Claude, Claude Code, Codex, Cursor, ZCode, Kilo Code, Gemini CLI, Muse Code, ChatGPT, Gemini, GitHub Copilot, Muse | Tree: providers → systems. The slug is Concept Clusters' client id, frozen. | `concept-clusters/modules/authoringHosts.js` (12) |
-| `generative-models` | Models curated for credit or reported by clients | Tree: makers → model lines → versions (e.g. Anthropic → Claude Opus → Claude Opus 5.5; xAI → Grok → Grok 4.7; Meta → Muse Spark → Muse Spark 2.0) | Concept Clusters' live `authoring_model_suggestions` table (49 rows) |
+| Kind | Identifier | Source | Who maintains it |
+|------|------------|--------|------------------|
+| **Models** | The vendor's own API id, qualified by provider: `anthropic/claude-opus-5-5`, `openai/gpt-6-luna`, `zai/glm-5.3` | [models.dev](https://models.dev): an open-source catalogue keyed by provider and vendor id, with name, family, release date and status | The models.dev project and its contributors |
+| **Systems** (products) | The `generative-systems` slug (Concept Clusters' client id), plus a Wikidata Q-id where one exists | terminology-mcp `generative-systems` (12 systems under 8 providers); Wikidata | Small and rarely changing; Wikidata's community maintains the Q-ids |
 
-The two are deliberately separate schemes, because one model runs under several systems (GPT-6 under Codex and Cursor; Claude Opus under five). The scheme itself says whether a term is a system or a model.
+Why this endures:
 
-Collaboration modes are **not** a terminology scheme. Their meaning is validation logic, so the enum lives in the shared provenance JSON Schema, versioned with iasp-build.
+- A vendor model id is the vendor's own name for the model. It stays meaningful even if models.dev disappeared, because vendors keep their ids stable for their API customers.
+- Stamps should use the specific id, never a moving alias such as `-latest`.
+- Wikidata Q-ids are permanent. They exist today for several systems, for example ChatGPT (Q115564437), Claude Code (Q138457287), Cursor (Q131980386) and GitHub Copilot (Q107435063). They are often missing for recent model versions, which is why models use vendor ids instead.
 
-**Matching**, done by one small shared matcher against the snapshot:
+Collaboration modes are **not** an external vocabulary. Their meaning is validation logic, so the enum lives in the shared provenance JSON Schema, versioned with iasp-build.
 
-- The contributor name matches a depth-1 term (a system) of `generative-systems`. Provider terms never match, so "Anthropic" in a list isn't read as a system.
-- A `"System (…)"` tail, or the `model` field, matches `generative-models`, case-insensitively, by prefLabel, then altLabel, then notation.
-- Vendor model ids such as `gpt-6-luna` are stored as plain **notations**, not altLabels, so every consumer can drop its own slug-to-label mapping. Match against any notation, whatever its datatype.
-- Retired terms still match, so a 2026 manuscript crediting a retired system stays generative.
+**Matching**, done by one small shared matcher against the bundled snapshots:
 
-**Vocabulary rules.** These are written in `generative-systems`' description. `generative-models` keeps a deliberately simple description, and the same rules apply to it by convention:
+- **Systems.** The contributor name matches a depth-1 term (a system) of `generative-systems`. Provider terms never match, so "Anthropic" in a list isn't read as a system. Retired terms still match.
+- **Models.** The `model` field, or a `"System (…)"` tail, is looked up in models.dev in this order:
+  1. an exact `provider/id`;
+  2. a bare id, resolved to the model's **maker**, not a reseller. models.dev lists the same id under many providers; `gpt-6-sol`, for example, appears under 24, including Azure and several gateways. Makers are the providers in a short fixed list: anthropic, openai, google, xai, meta, zai, moonshotai and deepseek. That list rarely changes, and it covers every model credited so far. An id with no maker entry warns and asks for the qualified form.
+  3. the models.dev display name, case-insensitively, also preferring the maker.
+  
+  The normalized `provider/id` is what any machine-readable form records.
 
-- Renaming a system or model keeps the old label as an altLabel.
-- Retired terms stay matchable.
-- Slugs don't change.
+**Models missing from models.dev.** Coverage is good but not complete. On 2026-11-25 every model credited so far is listed under its maker except two: Cursor's in-house Composer 2.5 (Cursor isn't a models.dev provider) and Muse Spark 2.0 (Meta's entry stops at 1.3). Such a model is kept exactly as written and warns. Setting `unlisted: true` on the contributor entry records that the omission is known and silences the warning. Nobody has to add the model anywhere.
 
-**Fails open, so warn.** A name that the snapshot doesn't know is read as human. The build therefore warns, but doesn't fail:
+**Fails open, so warn.** An unknown name is read as human, and an unknown model id stays as written. The build therefore warns, but doesn't fail:
 
-- on names that look generative (a `(…)` model suffix) but match nothing;
+- on names that look generative (a `(…)` model suffix) but match no system;
+- on model ids or names that models.dev doesn't know, which also catches typos;
 - on `collaboration` contradictions;
 - on `author` names missing from `contributors`.
 
-Explicit `kind` fixes the first case without waiting for a vocabulary update.
+Explicit `kind` fixes the first case without waiting for a vocabulary update. A model newer than the bundled snapshot is fixed by refreshing the snapshot.
 
-**Consumption.** iasp-build vendors a snapshot of both schemes as package data, taken from `/api/state` at release, with the snapshot's `log` and `version`. Builds never need the network. An optional refresh script follows `/api/changes` and, when run from the LAN, reports progress. Concept Clusters and iasp-mcp can follow live.
+**Consumption.** iasp-build bundles both snapshots as package data, refreshed at release:
+
+- a trimmed models.dev catalogue: provider, id, name, family, release date, status;
+- `generative-systems`, from terminology-mcp's `/api/state`, with its `log` and `version`.
+
+Builds never need the network. An optional refresh script updates both.
 
 ### Defaults and naming conventions
 
@@ -199,7 +210,8 @@ Nothing is written beside the outputs. Any machine-readable form goes inside the
 | Need | Source | Status | What we take |
 |------|--------|--------|--------------|
 | Contributor model | Concept Clusters provenance | In use | `provenance`, `collaboration`, `contributors`, `reviewedBy`, credit-line templates, validation rules |
-| Known systems and models | terminology-mcp `generative-systems` / `generative-models`, seeded from Concept Clusters | Live | Kind derivation, model matching, vendor-id notations |
+| Known systems | terminology-mcp `generative-systems`, seeded from Concept Clusters; Wikidata Q-ids | Live | Kind derivation, permanent system ids |
+| Model ids | models.dev (vendor API ids by provider) | Open-source, community-maintained | Model matching and validation, with no list of our own |
 | What a contributor did | CRediT; GAIDeT (Suchikova et al., *Accountability in Research*, 2025) | Standard (CRediT); peer-reviewed taxonomy (GAIDeT) | Role names (phase 3) |
 | How much AI did | Xexéo, "A Faceted Proposal for Transparent Attribution of AI-Assisted Text Production" (arXiv 2604.25346, 2026) | Single-author position paper | Optional `extent` (phase 3) |
 | Commit-level record | Linux kernel and Fedora contribution policies | In use | `Assisted-by:` trailer |
@@ -216,28 +228,27 @@ Deliberately **not** adopted yet:
 - Known-systems list: Concept Clusters' list, hosted upstream in terminology-mcp.
 - Collaboration modes: in the shared provenance JSON Schema, not terminology.
 - Mixed-contributor default: `humanPrimary` in iasp-build and iasp-mcp.
-- Grok: Cursor is the system and Grok (by xAI) the separately selected model, so a credit reads "Cursor (Grok 4.7)". "Cursor Grok 4.x" is kept as an altLabel.
-- Spark: Muse Spark 1.3 / 2.0, by Meta. "Spark 1.3/2.0" are altLabels.
-- GLM: by Z.ai, in our usage.
-- Model ids: predefined in `generative-models` as notations and validated by consumers. An unknown id warns and never silently matches.
-- Upstream: terminology-mcp is the central model table. Models are added there, not in per-client editors. Concept Clusters' model table becomes a follower (switch-over is follow-up work in Concept Clusters).
-- Model ids: plain notation strings with no custom datatype. `generative-models` is kept simple.
-- Both schemes are live on vocabulary.majerus.us (2026-11-24, server version 670):
-  - `generative-systems`: 20 terms (8 providers, 12 systems);
-  - `generative-models`: 81 terms (9 makers, 23 model lines, 49 models).
-  
-  Seeded vendor ids: gpt-5.6-luna, gpt-5.6-sol, gpt-5.6-terra, gpt-6-luna, gpt-6-sol.
+- Grok: Cursor is the system and Grok (by xAI) the separately selected model: `{ name: "Cursor", model: "xai/grok-4.7" }`.
+- Spark: Muse Spark, by Meta (`meta/muse-spark-1.3`; 2.0 is not yet in models.dev).
+- GLM: by Z.ai, in our usage (`zai/glm-5.3`).
+- Model ids: the vendor's own API ids, resolved and validated against models.dev. No hand-maintained model list (2026-11-25).
+- Systems: `generative-systems` in terminology-mcp (live: 20 terms, 8 providers and 12 systems), with Wikidata Q-ids where they exist.
+- `generative-models` in terminology-mcp (live: 81 terms) is superseded by models.dev. Whether to retire it, delete it or turn it into an automatic mirror is open (see below).
 
 ## Open questions
 
-1. **Concept Clusters switch-over:** following `generative-models`, and service-token support in terminology-mcp so its Worker can propose models. This is follow-up work, scheduled separately.
-2. **Placement default:** is `none` right, or should a statement or credit line print on the copyright page by default once set?
-3. **EPUB contributor metadata:** EPUB can list contributors (`dc:contributor`) with MARC relator roles, but there is no relator code for a generative system. Should generative contributors appear there with a generic role, or stay out of package metadata until a standard code exists?
+1. **`generative-models`:** retire it, delete it (nothing consumes it yet), or keep it as an automatic mirror of models.dev limited to models actually credited? Asked of terminology-mcp.
+2. **Concept Clusters' model picker:** could draw from models.dev, filtered to the providers it offers, instead of its own database table or terminology. This is follow-up work in Concept Clusters.
+3. **Placement default:** is `none` right, or should a statement or credit line print on the copyright page by default once set?
+4. **EPUB contributor metadata:** EPUB can list contributors (`dc:contributor`) with MARC relator roles, but there is no relator code for a generative system. Should generative contributors appear there with a generic role, or stay out of package metadata until a standard code exists?
 
 ## Sources
 
 - Concept Clusters: `docs/PROVENANCE-STAMPS.md`, `docs/AUTHORING-REFERENCE.md` (Provenance), `modules/authoringProvenance.js`, `modules/authoringHosts.js`, `modules/authoringModelSuggestions.js`; D1 tables `authoring_model_suggestions`, `draft_assistance_stamps`
 - terminology-mcp: `docs/following-changes.md`; scheme designs from the terminology-mcp session, 2026-11-24
+- models.dev, open-source database of AI models: https://models.dev (JSON: https://models.dev/api.json)
+- Wikidata item search (e.g. ChatGPT Q115564437, Claude Code Q138457287, Cursor Q131980386, GitHub Copilot Q107435063): https://www.wikidata.org
+- Also considered: OpenRouter models API (https://openrouter.ai/docs/api_reference/models; commercial, no stated id-stability policy) and Epoch AI's AI models data (https://epoch.ai/data/ai-models; CC-BY, notable models keyed by name)
 - iasp-mcp: `src/ghost.ts` (`AiDisclosureMetadata`, `extractFrontmatter`), `src/mcp.ts` (`ai_disclosure` tool), `src/provenance.ts`
 - COPE position statement on authorship and AI tools: https://publicationethics.org/cope-position-statements/ai-author
 - US Copyright Office, Copyright and Artificial Intelligence: https://www.copyright.gov/ai/
