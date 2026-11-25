@@ -199,7 +199,7 @@ Nothing is written beside the outputs. Any machine-readable form goes inside the
 | Need | Source | Status | What we take |
 |------|--------|--------|--------------|
 | Contributor model | Concept Clusters provenance | In use | `provenance`, `collaboration`, `contributors`, `reviewedBy`, credit-line templates, validation rules |
-| Known systems and models | terminology-mcp `generative-systems` / `generative-models`, seeded from Concept Clusters | Approved; being created | Kind derivation, model matching, vendor-id notations |
+| Known systems and models | terminology-mcp `generative-systems` / `generative-models`, seeded from Concept Clusters | Live | Kind derivation, model matching, vendor-id notations |
 | What a contributor did | CRediT; GAIDeT (Suchikova et al., *Accountability in Research*, 2025) | Standard (CRediT); peer-reviewed taxonomy (GAIDeT) | Role names (phase 3) |
 | How much AI did | Xexéo, "A Faceted Proposal for Transparent Attribution of AI-Assisted Text Production" (arXiv 2604.25346, 2026) | Single-author position paper | Optional `extent` (phase 3) |
 | Commit-level record | Linux kernel and Fedora contribution policies | In use | `Assisted-by:` trailer |
@@ -221,14 +221,18 @@ Deliberately **not** adopted yet:
 - GLM: by Z.ai, in our usage.
 - Model ids: predefined in `generative-models` as notations and validated by consumers. An unknown id warns and never silently matches.
 - Upstream: terminology-mcp is the central model table. Models are added there, not in per-client editors. Concept Clusters' model table becomes a follower (switch-over is follow-up work in Concept Clusters).
-- Both schemes are approved for creation (2026-11-24).
+- Model-id notation datatype: `urn:terminology-mcp:datatype:client-model-id`.
+- Both schemes are live on vocabulary.majerus.us (2026-11-24, server version 670):
+  - `generative-systems`: 20 terms (8 providers, 12 systems);
+  - `generative-models`: 81 terms (9 makers, 23 model lines, 49 models).
+  
+  Seeded vendor ids: gpt-5.6-luna, gpt-5.6-sol, gpt-5.6-terra, gpt-6-luna, gpt-6-sol.
 
 ## Open questions
 
-1. **Vendor-id notation namespace:** whatever terminology-mcp uses by convention, to be confirmed.
-2. **Concept Clusters switch-over:** following `generative-models`, and service-token support in terminology-mcp so its Worker can propose models. This is follow-up work, scheduled separately.
-3. **Placement default:** is `none` right, or should a statement or credit line print on the copyright page by default once set?
-4. **EPUB contributor metadata:** EPUB can list contributors (`dc:contributor`) with MARC relator roles, but there is no relator code for a generative system. Should generative contributors appear there with a generic role, or stay out of package metadata until a standard code exists?
+1. **Concept Clusters switch-over:** following `generative-models`, and service-token support in terminology-mcp so its Worker can propose models. This is follow-up work, scheduled separately.
+2. **Placement default:** is `none` right, or should a statement or credit line print on the copyright page by default once set?
+3. **EPUB contributor metadata:** EPUB can list contributors (`dc:contributor`) with MARC relator roles, but there is no relator code for a generative system. Should generative contributors appear there with a generic role, or stay out of package metadata until a standard code exists?
 
 ## Sources
 
