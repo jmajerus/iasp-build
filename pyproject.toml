@@ -22,4 +22,4 @@ iasp-build = "iasp_tooling.cli:main"
 include = ["iasp_tooling", "iasp_tooling.*"]
 
 [tool.setuptools.package-data]
-iasp_tooling = ["lua/*.lua", "lua/iasp/*.lua", "latex/*.tex", "styles/*.css", "vocab/*.ttl"]
+iasp_tooling = ["lua/*.lua", "lua/iasp/*.lua", "latex/*.tex", "styles/*.css", "vocab/*.ttl", "provenance/conformance/*.json", "provenance/conformance/*.md", "provenance/data/*.json"]
