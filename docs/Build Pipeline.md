@@ -249,7 +249,7 @@ The value is Markdown. Links are live in both PDF and EPUB, and several paragrap
 
 ### AI Disclosure Statement
 
-`ai-disclosure` records an author-written statement about how generative AI was used. iasp-build can print it on the copyright page or the title page. Only the statement is supported for now; see [the proposal](proposals/AI%20Disclosure.md) for structured fields planned later.
+`ai-disclosure` records an author-written statement about how generative AI was used. iasp-build can print it on the copyright page or the title page. Only the statement is supported for now. See [the proposal](proposals/AI%20Disclosure.md) for the planned `provenance` contributor record, whose shared design lives in provenance-mcp.
 
 ```yaml
 ai-disclosure:
