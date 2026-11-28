@@ -1031,17 +1031,170 @@ def render_titlepage_notice(target: str) -> str | None:
 AI_DISCLOSURE_INCLUDE = BUILD_DIR / "ai-disclosure.md"
 
 
+PROVENANCE_SETTINGS = _config_section("provenance")
+PROVENANCE_CREDIT_LINE: str | None = None
+
+
+def _inline_text(nodes: list[Any]) -> str:
+    """Plain text of a pandoc JSON inline list (like pandoc.utils.stringify)."""
+
+    parts: list[str] = []
+
+    def walk(items: list[Any]) -> None:
+        for node in items:
+            kind = node.get("t")
+            content = node.get("c")
+            if kind == "Str":
+                parts.append(content)
+            elif kind in {"Space", "SoftBreak", "LineBreak"}:
+                parts.append(" ")
+            elif kind in {"Emph", "Strong", "Underline", "Strikeout", "Superscript", "Subscript", "SmallCaps"}:
+                walk(content)
+            elif kind == "Quoted":
+                walk(content[1])
+            elif kind in {"Span", "Cite"}:
+                walk(content[1])
+            elif kind in {"Link", "Image"}:
+                walk(content[1])
+            elif kind == "Code":
+                parts.append(content[1])
+
+    walk(nodes)
+    return "".join(parts).strip()
+
+
+def _meta_to_python(node: Any) -> Any:
+    """Convert a pandoc JSON metadata value to plain Python."""
+
+    kind = node.get("t")
+    content = node.get("c")
+    if kind == "MetaMap":
+        return {key: _meta_to_python(value) for key, value in content.items()}
+    if kind == "MetaList":
+        return [_meta_to_python(value) for value in content]
+    if kind == "MetaBool":
+        return bool(content)
+    if kind == "MetaString":
+        return content
+    if kind == "MetaInlines":
+        return _inline_text(content)
+    if kind == "MetaBlocks":
+        texts = []
+        for block in content:
+            inner = block.get("c")
+            if block.get("t") in {"Para", "Plain"} and isinstance(inner, list):
+                texts.append(_inline_text(inner))
+        return "\n\n".join(text for text in texts if text)
+    return None
+
+
+def read_build_metadata(keys: tuple[str, ...]) -> dict[str, Any]:
+    """Read ``keys`` from the build's merged metadata, as plain Python values."""
+
+    cmd = ["pandoc", "--from=markdown", "--to=json"]
+    append_metadata_files(cmd)
+    try:
+        result = subprocess.run(cmd, input="", capture_output=True, text=True, check=False, cwd=ROOT)
+    except OSError as exc:
+        print(f"-- Warning: Unable to read build metadata: {exc}")
+        return {}
+    if result.returncode != 0:
+        print(f"-- Warning: Unable to read build metadata: {result.stderr.strip()}")
+        return {}
+    meta = json.loads(result.stdout).get("meta", {})
+    return {key: _meta_to_python(meta[key]) for key in keys if key in meta}
+
+
+def _provenance_warning(code: str, detail: str) -> None:
+    print(f"-- Warning: provenance [{code}] {detail}")
+
+
+def prepare_provenance() -> str | None:
+    """Check ``provenance`` metadata and compute its credit line.
+
+    Logs the match table's sources, prints every resolve warning and
+    validation error as a build warning with its stable code (never failing
+    the build), and returns the credit line, or None. The rules are
+    provenance-mcp's; see iasp_tooling/provenance.
+    """
+
+    global PROVENANCE_CREDIT_LINE
+    PROVENANCE_CREDIT_LINE = None
+
+    values = read_build_metadata(("provenance", "author"))
+    provenance = values.get("provenance")
+    if provenance is None:
+        return None
+
+    from .provenance import load_table, render_credit_line, resolve, validate
+
+    table_setting = PROVENANCE_SETTINGS.get("table")
+    try:
+        table = load_table(_resolve_profile_path(str(table_setting)) if table_setting else None)
+    except (OSError, ValueError) as exc:
+        print(f"-- Warning: provenance: unable to load the match table ({exc}); skipping checks")
+        return None
+
+    sources = table.sources
+    systems = sources.get("generativeSystems", {})
+    print(
+        "-- Provenance vocabulary: generative-systems v{v} ({log}), models.dev {md}, overlay rev {ov}{custom}".format(
+            v=systems.get("version", "?"),
+            log=str(systems.get("log", "?"))[:8],
+            md=sources.get("modelsDev", {}).get("snapshot", "?"),
+            ov=sources.get("overlay", {}).get("revision", "?"),
+            custom=f" [table: {table_setting}]" if table_setting else "",
+        )
+    )
+
+    authors = values.get("author")
+    if isinstance(authors, str):
+        authors = [authors]
+    authors = [a for a in authors or [] if isinstance(a, str) and a.strip()]
+
+    for code in validate(provenance, table, authors or None):
+        _provenance_warning(code, "in provenance metadata")
+
+    if isinstance(provenance, dict) and isinstance(provenance.get("contributors"), list):
+        for entry in provenance["contributors"]:
+            if not entry or not (isinstance(entry, str) or isinstance(entry, dict)):
+                continue
+            result = resolve(entry, table)
+            name = result["input"].get("name")
+            written = result["model"].get("written")
+            for code in result["warnings"]:
+                detail = f'contributor "{name}"' + (f' model "{written}"' if written else "")
+                if code == "unknownModel":
+                    detail += " (set unlisted: true if models.dev doesn't list it)"
+                _provenance_warning(code, detail)
+
+    overrides = PROVENANCE_SETTINGS.get("templates")
+    if isinstance(overrides, dict) and overrides:
+        print(f"-- Provenance: local credit template override in iasp-config: {', '.join(sorted(overrides))}")
+    else:
+        overrides = None
+
+    if not isinstance(provenance, dict):
+        return None
+    line = render_credit_line(provenance, table, mixed_default="humanPrimary", templates=overrides)
+    if line:
+        print(f"-- Provenance credit line: {line}")
+    PROVENANCE_CREDIT_LINE = line
+    return line
+
+
 def render_ai_disclosure(writer: str, placement: str = "any") -> str | None:
     """Render ``ai-disclosure.statement`` with ``writer``.
 
-    With a ``placement`` other than ``"any"``, the statement renders only if
-    its configured placement matches.
+    Without a statement, the provenance credit line (if any) is rendered
+    instead. With a ``placement`` other than ``"any"``, it renders only if
+    the configured placement matches.
     """
 
-    return render_metadata_fragment(
-        writer,
-        ["iasp-fragment-source=ai-disclosure", f"iasp-fragment-placement={placement}"],
-    )
+    extra = ["iasp-fragment-source=ai-disclosure", f"iasp-fragment-placement={placement}"]
+    if PROVENANCE_CREDIT_LINE:
+        extra.append(f"iasp-ai-credit-line={PROVENANCE_CREDIT_LINE}")
+    return render_metadata_fragment(writer, extra)
 
 
 def titlepage_notice_latex_header(fragment: str) -> str:
@@ -1166,6 +1319,7 @@ def prepare_ai_disclosure_include() -> None:
     profiles) that do not set one.
     """
 
+    prepare_provenance()
     fragment = render_ai_disclosure("markdown", "copyright")
     ensure_build_dir()
     text = f"::: {{.ai-disclosure}}\n{fragment}\n:::\n" if fragment else ""

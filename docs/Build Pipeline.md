@@ -280,6 +280,49 @@ The file is rewritten on every build. It is empty when the active profile has no
 
 If `ai-disclosure` is absent, outputs don't change. The only trace is an empty `build/ai-disclosure.md`.
 
+### Contributor Provenance
+
+`provenance` records who contributed to the work, human and generative, in one list. The shared rules (matching, collaboration, credit lines) are canonical in provenance-mcp's `docs/DESIGN.md`. iasp-build runs a Python port of the build-time subset against a vendored match table.
+
+```yaml
+author: ["Jane Doe"]
+provenance:
+  collaboration: humanPrimary        # human | humanPrimary | aiPrimary | ai (inferred if omitted)
+  contributors:
+    - "Jane Doe"
+    - { name: "Claude", model: "anthropic/claude-opus-5-5" }
+    - "Codex (gpt-6-sol)"
+    - { name: "Muse", model: "Muse Spark 2.0", unlisted: true }
+  reviewedBy: "Jo Editor"            # optional
+```
+
+- **Systems** (Claude, Codex, Cursor and so on) come from terminology-mcp's `generative-systems` scheme. A name that matches no system counts as human, unless the entry sets `kind: generative`.
+- **Models** are models.dev ids. A qualified id (`anthropic/claude-opus-5-5`), a bare id, a display name or a picker label is accepted and resolved to the model's maker. `unlisted: true` marks a model that models.dev doesn't list yet.
+- **Keep `author` human.** `author` feeds the title page, `dc:creator` and store listings. Credit generative systems in `provenance`, not `author`.
+
+**What a build does:**
+
+- Logs the match table's sources: the vocabulary versions it matched against.
+- Prints each problem as a warning with a stable code. Examples:
+  - `unknownModel`;
+  - `generativeTailUnknownName`;
+  - `aiWithHuman`;
+  - `authorNotContributor` (an `author` missing from the contributors).
+  
+  A build never fails over provenance.
+- Generates a credit line, such as "By Claude (Opus 5.5) and Codex (GPT-6 Sol), with editorial direction by Jane Doe", from the canonical templates. When `ai-disclosure` has no `statement`, this credit line is what prints at its `placement`. A hand-written `statement` always wins.
+
+The settings in `iasp-config.yaml` are optional:
+
+```yaml
+provenance:
+  table: path/to/match-table.json   # use a newer table than the vendored one
+  templates:                        # local credit template override; logged on every build
+    directed: "By {hosts}, guided by {author}"
+```
+
+If `provenance` is absent, nothing is checked or printed.
+
 ---
 
 ## Key Scripts

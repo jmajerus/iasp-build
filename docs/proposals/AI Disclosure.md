@@ -3,7 +3,7 @@
 *Status, 2026-11-27:*
 
 - *Phase 1 (`ai-disclosure`) is implemented; see Build Pipeline → AI Disclosure Statement.*
-- *Phase 2 (`provenance`, through a Python port of the shared matcher) is waiting for provenance-mcp's conformance fixtures.*
+- *Phase 2 (`provenance`) is implemented for book builds (EPUB, PDF, DOCX/RTF): a Python port passing provenance-mcp's 130 conformance cases, the vendored schema-1 match table, build warnings and the credit-line fallback. The article/Ghost path, `placement: inline` and `technical-note` are not done yet.*
 
 **The shared design is canonical in provenance-mcp: [`docs/DESIGN.md`](../../../provenance-mcp/docs/DESIGN.md)** (repository `provenance-mcp`, commit 5156bda). It covers:
 

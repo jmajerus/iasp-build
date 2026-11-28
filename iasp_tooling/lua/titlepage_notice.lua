@@ -20,6 +20,8 @@
 --   `iasp-fragment-placement` selects which placement to render: the
 --   statement renders only if its placement matches, or always with "any".
 --   A bare `ai-disclosure: <Markdown>` is a statement with placement none.
+--   Without a statement, `iasp-ai-credit-line` (the provenance credit line,
+--   passed by the builder) is rendered at the configured placement.
 
 local utils = pandoc.utils
 
@@ -106,7 +108,12 @@ local function resolve_ai_disclosure(meta)
   end
   local statement = node["statement"]
   if statement == nil or trim(utils.stringify(statement)) == "" then
-    return nil, nil
+    -- Without a statement, fall back to the provenance credit line that
+    -- build_book.py computes and passes as `iasp-ai-credit-line`.
+    statement = meta["iasp-ai-credit-line"]
+    if statement == nil or trim(utils.stringify(statement)) == "" then
+      return nil, nil
+    end
   end
   local placement = "none"
   if node["placement"] ~= nil then
