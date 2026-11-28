@@ -214,11 +214,16 @@ def _resolve_model(
     if system_label:
         forms.append(normalize(f"{system_label} {written}"))
 
-    # Display name, maker rows only.
+    # Display name, maker rows only. A name shared by two or more maker rows
+    # does not match here; resolution falls through to the overlay.
     for form in forms:
-        for row in table.models:
-            if row.get("provider") in table.makers and normalize(row.get("name") or "") == form:
-                return _model_row_result(table, row, written, "modelName"), []
+        named = [
+            row
+            for row in table.models
+            if row.get("provider") in table.makers and normalize(row.get("name") or "") == form
+        ]
+        if len(named) == 1:
+            return _model_row_result(table, named[0], written, "modelName"), []
 
     # Overlay label.
     for form in forms:

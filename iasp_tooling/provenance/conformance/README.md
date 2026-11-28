@@ -118,21 +118,26 @@ explicit `model` wins over a tail. `written` is that string, trimmed.
 2. **If it contains `/`,** it is a qualified id and must exist exactly. If
    found, match `providerId`. A reseller-qualified id such as
    `azure/gpt-6-sol` is kept as written and has `maker: null`. If not found,
-   it does not fall through: the model is unresolved with `unknownModel`.
+   it does not fall through: the model is unresolved with `unknownModel`, or
+   has match `unlisted` with no warning when the contributor sets `unlisted: true`.
 3. **Bare id:** compare it with the id part of every row.
    - exactly one maker row has it: match `modelId`;
    - two or more maker rows have it: unresolved, `bareIdAmbiguous`;
    - only non-maker rows have it: unresolved, `bareIdNoMaker`.
 4. **Display name:** compare with the `name` of maker rows only, first as
    written, then as `"<system label> <model>"`. That second form restores
-   prefixes stripped by Concept Clusters, as in "Claude (Opus 5.5)". Match `modelName`.
+   prefixes stripped by Concept Clusters, as in "Claude (Opus 5.5)". Match
+   `modelName`. A name shared by two or more maker rows does not match at this step.
 5. **Overlay label:** compare with overlay labels in the same two forms.
+   An overlay entry's `systems` list scopes pickers only. It does not restrict matching.
    Match `overlayLabel`. A `local` overlay entry gives `id: null`,
    `local: true`, and `pickerLabel` set to the overlay label, with no warning.
 6. Otherwise the model is unresolved: match `unlisted` with no warning when the
    contributor has `unlisted: true`, else match `unresolved` with `unknownModel`.
 
-A model that resolves ignores `unlisted`. The model is resolved even when the
+A model that resolves ignores `unlisted`. So do `bareIdNoMaker` and
+`bareIdAmbiguous`: `unlisted` means models.dev doesn't have the model, while
+those warnings mean it does and the qualified form is needed. The model is resolved even when the
 system is not.
 
 Result fields:
