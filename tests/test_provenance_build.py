@@ -23,6 +23,7 @@ provenance:
     - { name: "Claude", model: "Claude Opus 5.5" }
     - "Codex (gpt-6-sol)"
     - { name: "Muse", model: "Muse Spark 2.0" }
+    - { name: "Codex", model: "Imaginary Model 9" }
 """
 
 
@@ -67,10 +68,11 @@ def test_credit_line_fills_titlepage_and_warnings_are_logged(tmp_path):
     log = _build(root)
 
     assert "-- Provenance vocabulary: generative-systems v" in log
-    assert '[unknownModel] contributor "Muse" model "Muse Spark 2.0"' in log
+    assert '[unknownModel] contributor "Codex" model "Imaginary Model 9"' in log
+    assert '"Muse Spark 2.0"' not in log  # a local overlay exception since overlay rev 2
     title, _body = _epub(root)
     assert '<div class="ai-disclosure">' in title
-    assert "By Claude (Opus 5.5), Codex (GPT-6 Sol), and Muse (Spark 2.0), with editorial direction by John Majerus" in title
+    assert "By Claude (Opus 5.5), Codex (GPT-6 Sol), Muse (Spark 2.0), and Codex (Imaginary Model 9), with editorial direction by John Majerus" in title
 
 
 @requires_pandoc
@@ -86,7 +88,7 @@ def test_statement_wins_over_credit_line(tmp_path):
 @requires_pandoc
 def test_unlisted_silences_warning_and_validation_errors_are_logged(tmp_path):
     root = tmp_path / "p"
-    metadata = PROVENANCE.replace('model: "Muse Spark 2.0" }', 'model: "Muse Spark 2.0", unlisted: true }')
+    metadata = PROVENANCE.replace('model: "Imaginary Model 9" }', 'model: "Imaginary Model 9", unlisted: true }')
     metadata = metadata.replace("humanPrimary", "ai")
     _project(root, metadata)
     log = _build(root)

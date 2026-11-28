@@ -292,7 +292,8 @@ provenance:
     - "Jane Doe"
     - { name: "Claude", model: "anthropic/claude-opus-5-5" }
     - "Codex (gpt-6-sol)"
-    - { name: "Muse", model: "Muse Spark 2.0", unlisted: true }
+    - { name: "Muse", model: "Muse Spark 2.0" }
+    - { name: "Codex", model: "some-new-model", unlisted: true }
   reviewedBy: "Jo Editor"            # optional
 ```
 
