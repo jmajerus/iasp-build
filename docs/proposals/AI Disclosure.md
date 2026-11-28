@@ -233,14 +233,14 @@ Deliberately **not** adopted yet:
 - GLM: by Z.ai, in our usage (`zai/glm-5.3`).
 - Model ids: the vendor's own API ids, resolved and validated against models.dev. No hand-maintained model list (2026-11-25).
 - Systems: `generative-systems` in terminology-mcp (live: 20 terms, 8 providers and 12 systems), with Wikidata Q-ids where they exist.
-- `generative-models` in terminology-mcp (live: 81 terms) is superseded by models.dev. Whether to retire it, delete it or turn it into an automatic mirror is open (see below).
+- `generative-models` in terminology-mcp is superseded by models.dev and was soft-deleted at server version 677. Its history stays readable at older versions.
+- Shared matching moves to provenance-mcp (decided 2026-11-27). It holds the TypeScript package, a language-neutral match table and conformance fixtures. iasp-build keeps a small Python port of the build-time subset and runs the same fixtures. provenance-mcp's design document will become canonical for everything shared, and this proposal will then shrink to the iasp-build-specific parts.
 
 ## Open questions
 
-1. **`generative-models`:** retire it, delete it (nothing consumes it yet), or keep it as an automatic mirror of models.dev limited to models actually credited? Asked of terminology-mcp.
-2. **Concept Clusters' model picker:** could draw from models.dev, filtered to the providers it offers, instead of its own database table or terminology. This is follow-up work in Concept Clusters.
-3. **Placement default:** is `none` right, or should a statement or credit line print on the copyright page by default once set?
-4. **EPUB contributor metadata:** EPUB can list contributors (`dc:contributor`) with MARC relator roles, but there is no relator code for a generative system. Should generative contributors appear there with a generic role, or stay out of package metadata until a standard code exists?
+1. **Concept Clusters' model picker:** could draw from models.dev, filtered to the providers it offers, instead of its own database table or terminology. This is follow-up work in Concept Clusters.
+2. **Placement default:** is `none` right, or should a statement or credit line print on the copyright page by default once set?
+3. **EPUB contributor metadata:** EPUB can list contributors (`dc:contributor`) with MARC relator roles, but there is no relator code for a generative system. Should generative contributors appear there with a generic role, or stay out of package metadata until a standard code exists?
 
 ## Sources
 
