@@ -243,6 +243,7 @@ Current IASP color scheme:
 
 ### Related Documentation
 - `docs/` - IASP framework documentation
-- IASP Core (https://github.com/jmajerus/iasp/blob/main/core.md) - Markup reference
+- Authoring with IASP (https://github.com/jmajerus/iasp/blob/main/authoring.md) - Markup reference
+- IASP Core (https://github.com/jmajerus/iasp/blob/main/core.md) - What the IASP terms mean
 - XeLaTeX manual for advanced font features
 - mdframed package documentation for box customization
