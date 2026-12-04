@@ -243,6 +243,6 @@ Current IASP color scheme:
 
 ### Related Documentation
 - `docs/` - IASP framework documentation
-- `docs/Semantic Vocabulary.md` - Markup reference
+- IASP Core (https://github.com/jmajerus/iasp/blob/main/core.md) - Markup reference
 - XeLaTeX manual for advanced font features
 - mdframed package documentation for box customization

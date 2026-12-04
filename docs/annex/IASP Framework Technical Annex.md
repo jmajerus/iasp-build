@@ -54,8 +54,7 @@ of contents below to navigate this edition.
 
 ## 2.1 IASP Delivery Roles & Modifiers {#section-vocabulary}
 
-::: {.include path="Semantic Vocabulary.md" separator="rule"}
-:::
+IASP's delivery roles and modifiers are defined in IASP Core, which is maintained in the iasp repository: <https://github.com/jmajerus/iasp/blob/main/core.md>.
 
 ------
 

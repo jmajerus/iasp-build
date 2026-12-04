@@ -14,7 +14,7 @@ The [technical annex](annex/IASP%20Framework%20Technical%20Annex.md) bundles the
 | [Getting Started](Getting%20Started.md) | Prerequisites, first build, environment setup |
 | [Build Pipeline](Build%20Pipeline.md) | Scripts, tasks, profiles, and output formats |
 | [Authoring Quick Start](Authoring%20Quick%20Start.md) | Wrapper syntax cheat sheet for semantic blocks |
-| [Semantic Vocabulary](Semantic%20Vocabulary.md) | IASP delivery roles and modifiers |
+| [IASP Core](https://github.com/jmajerus/iasp/blob/main/core.md) | IASP delivery roles and modifiers, in the [iasp](https://github.com/jmajerus/iasp) repository |
 | [Include Directives](Include%20Directives.md) | External Markdown includes, banners, glyphs |
 | [PDF Styling](PDF%20Styling.md) | LaTeX box environments, palettes, running headers |
 | [Table of Contents](Table%20of%20Contents.md) | TOC generation config and expanded outlines |
@@ -38,7 +38,7 @@ iasp_tooling/
 
 ## Conceptual Layers
 
-1. **Semantic Vocabulary** — IASP defines author-intent terms (delivery roles like `sidebar`, `note`, `bridge` and modifiers like `insight`, `warning`, `example`) that are format-agnostic.
+1. **Semantic Vocabulary** — [IASP](https://github.com/jmajerus/iasp/blob/main/core.md) defines author-intent terms (delivery roles like `sidebar`, `note`, `bridge` and modifiers like `insight`, `warning`, `example`) that are format-agnostic.
 
 2. **Pandoc Filters** — The Lua filters translate IASP classes into `epub:type`, ARIA roles, and LaTeX environments during the build.
 
