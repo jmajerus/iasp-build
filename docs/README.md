@@ -15,6 +15,7 @@ The [technical annex](annex/IASP%20Framework%20Technical%20Annex.md) bundles the
 | [Build Pipeline](Build%20Pipeline.md) | Scripts, tasks, profiles, and output formats |
 | [Authoring Quick Start](Authoring%20Quick%20Start.md) | Wrapper syntax cheat sheet for semantic blocks |
 | [IASP Core](https://github.com/jmajerus/iasp/blob/main/core.md) | IASP delivery roles and modifiers, in the [iasp](https://github.com/jmajerus/iasp) repository |
+| [Authoring with IASP](https://github.com/jmajerus/iasp/blob/main/authoring.md) | Writing, combining and choosing IASP terms, for any tool |
 | [Include Directives](Include%20Directives.md) | External Markdown includes, banners, glyphs |
 | [PDF Styling](PDF%20Styling.md) | LaTeX box environments, palettes, running headers |
 | [Table of Contents](Table%20of%20Contents.md) | TOC generation config and expanded outlines |
