@@ -2,6 +2,8 @@
 
 A one-page reference for adding semantic wrappers (sidebars, callouts, notes, etc.) without wading through the full **PANDOC-WORKFLOW.md**. Use this when you just need to drop a block into the manuscript, double-check the syntax, and run a build.
 
+For what IASP's terms mean, how to combine them, and how to choose between close terms, see [Authoring with IASP](https://github.com/jmajerus/iasp/blob/main/authoring.md). This page covers writing and building them with iasp-build.
+
 ------
 
 ## 1. Everyday Workflow

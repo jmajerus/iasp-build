@@ -183,6 +183,8 @@ All build commands are wrapped in `.vscode/tasks.json`:
 }
 ```
 
+A profile can also set `pdf_page` to choose the page for digital PDFs: `"letter"` (the default, 1 in margins), `"a4"`, or `"6x9"`. See [PDF Styling](PDF%20Styling.md#pdf-modes).
+
 ### Switching Profiles
 
 - **CLI**: `python3 build_book.py --profile annex-1 epub`
@@ -547,4 +549,3 @@ python3 iasp_tooling/scripts/optimize_pdf.py build/articles/*.pdf
 - [Include Directives](Include%20Directives.md) — External Markdown includes
 - [PDF Styling](PDF%20Styling.md) — LaTeX environments and palettes
 - [Table of Contents](Table%20of%20Contents.md) — TOC configuration
-- [Technical/Structured Data](Technical/STRUCTURED_DATA_TECHNICAL.md) — JSON-LD schema

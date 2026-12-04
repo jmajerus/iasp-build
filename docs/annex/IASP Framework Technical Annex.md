@@ -30,8 +30,6 @@ of contents below to navigate this edition.
   - [3.4 Part & Series Naming](#section-part-naming)
 - [Part IV: Output Styling](#part-output-styling)
   - [4.1 PDF Styling & LaTeX Environments](#section-pdf-styling)
-- [Part V: Technical Reference](#part-technical-reference)
-  - [5.1 Structured Data Specification](#section-structured-data)
 - [Appendix: Full Workflow Reference](#appendix-workflow)
 
 ------
@@ -54,8 +52,7 @@ of contents below to navigate this edition.
 
 ## 2.1 IASP Delivery Roles & Modifiers {#section-vocabulary}
 
-::: {.include path="Semantic Vocabulary.md" separator="rule"}
-:::
+IASP's delivery roles and modifiers are defined in IASP Core, which is maintained in the iasp repository: <https://github.com/jmajerus/iasp/blob/main/core.md>.
 
 ------
 
@@ -88,15 +85,6 @@ of contents below to navigate this edition.
 ## 4.1 PDF Styling & LaTeX Environments {#section-pdf-styling}
 
 ::: {.include path="PDF Styling.md" separator="rule"}
-:::
-
-------
-
-# Part V: Technical Reference {#part-technical-reference}
-
-## 5.1 Structured Data Specification {#section-structured-data}
-
-::: {.include path="Technical/STRUCTURED_DATA_TECHNICAL.md" separator="rule"}
 :::
 
 ------
