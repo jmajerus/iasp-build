@@ -53,7 +53,6 @@ iasp_tooling/
 
 | Document | Purpose |
 |----------|---------|
-| [Technical/Structured Data](Technical/STRUCTURED_DATA_TECHNICAL.md) | JSON-LD schema for catalog/metadata feeds |
 | [vocab/iasp.ttl](../iasp_tooling/vocab/iasp.ttl) | IASP vocabulary as a SKOS concept scheme (importable into terminology-mcp) |
 
 ---

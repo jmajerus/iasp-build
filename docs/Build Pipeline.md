@@ -471,4 +471,3 @@ python3 iasp_tooling/scripts/optimize_pdf.py build/articles/*.pdf
 - [Include Directives](Include%20Directives.md) — External Markdown includes
 - [PDF Styling](PDF%20Styling.md) — LaTeX environments and palettes
 - [Table of Contents](Table%20of%20Contents.md) — TOC configuration
-- [Technical/Structured Data](Technical/STRUCTURED_DATA_TECHNICAL.md) — JSON-LD schema
