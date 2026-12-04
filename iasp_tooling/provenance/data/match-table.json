@@ -3,59 +3,166 @@
  "generated": "2026-11-27T00:00:00Z",
  "sources": {
   "generativeSystems": {
-   "version": 695,
-   "log": "b8e1db33-25fc-49ce-93dd-80d332647002"
+   "version": 732,
+   "log": "b8e1db33-25fc-49ce-93dd-80d332647002",
+   "followed": true
   },
   "modelsDev": {
    "snapshot": "2026-11-27"
   },
   "overlay": {
-   "revision": 2
+   "revision": 2,
+   "source": "service"
   }
  },
  "providers": [
   {
+   "slug": "alibaba",
+   "label": "Alibaba Cloud",
+   "altLabels": [],
+   "status": "active"
+  },
+  {
    "slug": "anthropic",
    "label": "Anthropic",
+   "altLabels": [],
+   "status": "active"
+  },
+  {
+   "slug": "cline",
+   "label": "Cline",
+   "altLabels": [],
+   "status": "active"
+  },
+  {
+   "slug": "continue",
+   "label": "Continue",
+   "altLabels": [],
    "status": "active"
   },
   {
    "slug": "cursor",
    "label": "Cursor",
+   "altLabels": [],
+   "status": "active"
+  },
+  {
+   "slug": "deepseek",
+   "label": "DeepSeek",
+   "altLabels": [],
    "status": "active"
   },
   {
    "slug": "google",
    "label": "Google",
+   "altLabels": [],
    "status": "active"
   },
   {
    "slug": "kilo-code",
    "label": "Kilo Code",
+   "altLabels": [],
    "status": "active"
   },
   {
    "slug": "meta",
    "label": "Meta",
+   "altLabels": [],
    "status": "active"
   },
   {
    "slug": "microsoft",
    "label": "Microsoft",
+   "altLabels": [],
+   "status": "active"
+  },
+  {
+   "slug": "moonshotai",
+   "label": "Moonshot AI",
+   "altLabels": [],
+   "status": "active"
+  },
+  {
+   "slug": "nous-research",
+   "label": "Nous Research",
+   "altLabels": [],
    "status": "active"
   },
   {
    "slug": "openai",
    "label": "OpenAI",
+   "altLabels": [],
+   "status": "active"
+  },
+  {
+   "slug": "openclaw",
+   "label": "OpenClaw",
+   "altLabels": [],
+   "status": "active"
+  },
+  {
+   "slug": "perplexity",
+   "label": "Perplexity AI",
+   "altLabels": [],
+   "status": "active"
+  },
+  {
+   "slug": "xai",
+   "label": "xAI",
+   "altLabels": [
+    "SpaceX Super Intelligence"
+   ],
    "status": "active"
   },
   {
    "slug": "z-ai",
    "label": "Z.ai",
+   "altLabels": [],
    "status": "active"
   }
  ],
  "systems": [
+  {
+   "slug": "antigravity",
+   "label": "Google Antigravity",
+   "altLabels": [
+    "Antigravity"
+   ],
+   "status": "active",
+   "provider": "google",
+   "links": [
+    {
+     "uri": "http://www.wikidata.org/entity/Q136827654",
+     "match": "exactMatch"
+    },
+    {
+     "uri": "https://antigravity.google/",
+     "match": "homepage"
+    }
+   ],
+   "sets": [
+    "agent-harnesses",
+    "chat-assistants"
+   ]
+  },
+  {
+   "slug": "antigravity-cli",
+   "label": "Antigravity CLI",
+   "altLabels": [
+    "agy"
+   ],
+   "status": "active",
+   "provider": "google",
+   "links": [
+    {
+     "uri": "https://antigravity.google/product/antigravity-cli",
+     "match": "homepage"
+    }
+   ],
+   "sets": [
+    "agent-harnesses"
+   ]
+  },
   {
    "slug": "chatgpt",
    "label": "ChatGPT",
@@ -67,6 +174,10 @@
      "uri": "http://www.wikidata.org/entity/Q115564437",
      "match": "exactMatch"
     }
+   ],
+   "sets": [
+    "chat-assistants",
+    "provider-bound"
    ]
   },
   {
@@ -80,6 +191,10 @@
      "uri": "http://www.wikidata.org/entity/Q118876059",
      "match": "closeMatch"
     }
+   ],
+   "sets": [
+    "chat-assistants",
+    "provider-bound"
    ]
   },
   {
@@ -93,6 +208,34 @@
      "uri": "http://www.wikidata.org/entity/Q138457287",
      "match": "exactMatch"
     }
+   ],
+   "sets": [
+    "agent-harnesses",
+    "provider-bound"
+   ]
+  },
+  {
+   "slug": "cline",
+   "label": "Cline",
+   "altLabels": [],
+   "status": "active",
+   "provider": "cline",
+   "links": [
+    {
+     "uri": "http://www.wikidata.org/entity/Q139387331",
+     "match": "exactMatch"
+    },
+    {
+     "uri": "https://cline.bot/",
+     "match": "homepage"
+    },
+    {
+     "uri": "https://github.com/cline/cline",
+     "match": "seeAlso"
+    }
+   ],
+   "sets": [
+    "agent-harnesses"
    ]
   },
   {
@@ -106,6 +249,31 @@
      "uri": "http://www.wikidata.org/entity/Q138940795",
      "match": "exactMatch"
     }
+   ],
+   "sets": [
+    "agent-harnesses"
+   ]
+  },
+  {
+   "slug": "continue",
+   "label": "Continue",
+   "altLabels": [
+    "Continue.dev"
+   ],
+   "status": "active",
+   "provider": "continue",
+   "links": [
+    {
+     "uri": "https://continue.dev",
+     "match": "homepage"
+    },
+    {
+     "uri": "https://github.com/continuedev/continue",
+     "match": "seeAlso"
+    }
+   ],
+   "sets": [
+    "agent-harnesses"
    ]
   },
   {
@@ -119,6 +287,32 @@
      "uri": "http://www.wikidata.org/entity/Q107435063",
      "match": "exactMatch"
     }
+   ],
+   "sets": [
+    "agent-harnesses",
+    "chat-assistants"
+   ]
+  },
+  {
+   "slug": "copilot-cli",
+   "label": "Copilot CLI",
+   "altLabels": [
+    "GitHub Copilot CLI"
+   ],
+   "status": "active",
+   "provider": "microsoft",
+   "links": [
+    {
+     "uri": "https://github.com/features/copilot/cli",
+     "match": "homepage"
+    },
+    {
+     "uri": "https://github.com/github/copilot-cli",
+     "match": "seeAlso"
+    }
+   ],
+   "sets": [
+    "agent-harnesses"
    ]
   },
   {
@@ -132,6 +326,34 @@
      "uri": "http://www.wikidata.org/entity/Q131980386",
      "match": "exactMatch"
     }
+   ],
+   "sets": [
+    "agent-harnesses",
+    "chat-assistants"
+   ]
+  },
+  {
+   "slug": "deepseek-harness",
+   "label": "DeepSeek Harness",
+   "altLabels": [],
+   "status": "active",
+   "provider": "deepseek",
+   "links": [
+    {
+     "uri": "https://deepseek.com/harness",
+     "match": "homepage"
+    },
+    {
+     "uri": "https://github.com/deepseek-ai/deepseek-harness",
+     "match": "seeAlso"
+    },
+    {
+     "uri": "http://www.wikidata.org/entity/Q142093754",
+     "match": "exactMatch"
+    }
+   ],
+   "sets": [
+    "agent-harnesses"
    ]
   },
   {
@@ -145,6 +367,10 @@
      "uri": "http://www.wikidata.org/entity/Q116698014",
      "match": "exactMatch"
     }
+   ],
+   "sets": [
+    "chat-assistants",
+    "provider-bound"
    ]
   },
   {
@@ -153,7 +379,57 @@
    "altLabels": [],
    "status": "active",
    "provider": "google",
-   "links": []
+   "links": [],
+   "sets": [
+    "agent-harnesses",
+    "provider-bound"
+   ]
+  },
+  {
+   "slug": "grok",
+   "label": "Grok",
+   "altLabels": [],
+   "status": "active",
+   "provider": "xai",
+   "links": [
+    {
+     "uri": "http://www.wikidata.org/entity/Q123361035",
+     "match": "exactMatch"
+    },
+    {
+     "uri": "https://grok.com",
+     "match": "homepage"
+    }
+   ],
+   "sets": [
+    "chat-assistants",
+    "provider-bound"
+   ]
+  },
+  {
+   "slug": "hermes-agent",
+   "label": "Hermes Agent",
+   "altLabels": [],
+   "status": "active",
+   "provider": "nous-research",
+   "links": [
+    {
+     "uri": "http://www.wikidata.org/entity/Q141135122",
+     "match": "exactMatch"
+    },
+    {
+     "uri": "https://hermes-agent.nousresearch.com",
+     "match": "homepage"
+    },
+    {
+     "uri": "https://github.com/NousResearch/hermes-agent",
+     "match": "seeAlso"
+    }
+   ],
+   "sets": [
+    "agent-harnesses",
+    "chat-assistants"
+   ]
   },
   {
    "slug": "kilo-code",
@@ -166,6 +442,30 @@
      "uri": "http://www.wikidata.org/entity/Q141447212",
      "match": "exactMatch"
     }
+   ],
+   "sets": [
+    "agent-harnesses"
+   ]
+  },
+  {
+   "slug": "kimi",
+   "label": "Kimi",
+   "altLabels": [],
+   "status": "active",
+   "provider": "moonshotai",
+   "links": [
+    {
+     "uri": "https://www.kimi.com/",
+     "match": "homepage"
+    },
+    {
+     "uri": "http://www.wikidata.org/entity/Q131993396",
+     "match": "exactMatch"
+    }
+   ],
+   "sets": [
+    "chat-assistants",
+    "provider-bound"
    ]
   },
   {
@@ -174,7 +474,11 @@
    "altLabels": [],
    "status": "active",
    "provider": "meta",
-   "links": []
+   "links": [],
+   "sets": [
+    "chat-assistants",
+    "provider-bound"
+   ]
   },
   {
    "slug": "muse-code",
@@ -182,7 +486,80 @@
    "altLabels": [],
    "status": "active",
    "provider": "meta",
-   "links": []
+   "links": [],
+   "sets": [
+    "agent-harnesses",
+    "provider-bound"
+   ]
+  },
+  {
+   "slug": "openclaw",
+   "label": "OpenClaw",
+   "altLabels": [],
+   "status": "active",
+   "provider": "openclaw",
+   "links": [
+    {
+     "uri": "http://www.wikidata.org/entity/Q137916205",
+     "match": "exactMatch"
+    },
+    {
+     "uri": "https://openclaw.ai",
+     "match": "homepage"
+    },
+    {
+     "uri": "https://github.com/openclaw/openclaw",
+     "match": "seeAlso"
+    }
+   ],
+   "sets": [
+    "agent-harnesses",
+    "chat-assistants"
+   ]
+  },
+  {
+   "slug": "perplexity",
+   "label": "Perplexity",
+   "altLabels": [],
+   "status": "active",
+   "provider": "perplexity",
+   "links": [
+    {
+     "uri": "http://www.wikidata.org/entity/Q123403392",
+     "match": "exactMatch"
+    },
+    {
+     "uri": "https://www.perplexity.ai/",
+     "match": "homepage"
+    }
+   ],
+   "sets": [
+    "chat-assistants"
+   ]
+  },
+  {
+   "slug": "qwen-code",
+   "label": "Qwen Code",
+   "altLabels": [],
+   "status": "active",
+   "provider": "alibaba",
+   "links": [
+    {
+     "uri": "https://qwenlm.github.io/qwen-code-docs/en/users/overview",
+     "match": "homepage"
+    },
+    {
+     "uri": "https://github.com/QwenLM/qwen-code",
+     "match": "seeAlso"
+    },
+    {
+     "uri": "https://www.npmjs.com/package/@qwen-code/qwen-code",
+     "match": "seeAlso"
+    }
+   ],
+   "sets": [
+    "agent-harnesses"
+   ]
   },
   {
    "slug": "zcode",
@@ -195,6 +572,9 @@
      "uri": "http://www.wikidata.org/entity/Q141645120",
      "match": "exactMatch"
     }
+   ],
+   "sets": [
+    "agent-harnesses"
    ]
   }
  ],
@@ -51293,5 +51673,146 @@
   },
   "preferred": "directed",
   "maxLength": 160
- }
+ },
+ "clients": [
+  {
+   "system": "claude",
+   "redirectHosts": [
+    "claude.ai"
+   ]
+  },
+  {
+   "system": "cursor",
+   "nameEquals": [
+    "cursor-vscode"
+   ],
+   "namePattern": "^cursor\\b"
+  },
+  {
+   "system": "claude-code",
+   "creditAs": "claude",
+   "nameEquals": [
+    "claude-code"
+   ],
+   "namePattern": "^claude-code\\b"
+  },
+  {
+   "system": "claude",
+   "nameEquals": [
+    "Anthropic/ClaudeAI",
+    "Anthropic/Toolbox"
+   ],
+   "namePattern": "ClaudeAI"
+  },
+  {
+   "system": "copilot",
+   "nameEquals": [
+    "Visual Studio Code"
+   ],
+   "namePattern": "visual studio code",
+   "metaKeys": [
+    "vscode.conversationId",
+    "vscode.requestId"
+   ]
+  },
+  {
+   "system": "gemini-cli",
+   "nameEquals": [
+    "gemini-cli-mcp-client"
+   ],
+   "namePattern": "gemini-cli"
+  },
+  {
+   "system": "muse-code",
+   "nameEquals": [
+    "muse-code",
+    "tbh"
+   ],
+   "namePattern": "^muse-(?:.+-)?contributor(?:\\s*·\\s*.+)?$"
+  },
+  {
+   "system": "muse",
+   "nameEquals": [
+    "muse"
+   ],
+   "namePattern": "^muse(?:[-/\\s]|$)"
+  },
+  {
+   "system": "codex",
+   "nameEquals": [
+    "codex-mcp-client"
+   ],
+   "titleEquals": [
+    "Codex"
+   ],
+   "namePattern": "^codex\\b"
+  },
+  {
+   "system": "kilo-code",
+   "nameEquals": [
+    "kilo",
+    "kilo-code"
+   ],
+   "namePattern": "^kilo-code\\b"
+  },
+  {
+   "system": "zcode",
+   "nameEquals": [
+    "zcode"
+   ],
+   "namePattern": "^zcode\\b"
+  },
+  {
+   "system": "qwen-code",
+   "nameEquals": [
+    "qwen-code-mcp-client"
+   ],
+   "namePattern": "^qwen-cli-mcp-client(?:-.+)?$"
+  },
+  {
+   "system": "deepseek-harness",
+   "nameEquals": [
+    "dsh-mcp-client"
+   ]
+  },
+  {
+   "system": "cline",
+   "nameEquals": [
+    "Cline"
+   ]
+  },
+  {
+   "system": "continue",
+   "nameEquals": [
+    "continue-client",
+    "continue-cli-client"
+   ]
+  },
+  {
+   "system": "openclaw",
+   "nameEquals": [
+    "openclaw-node-host"
+   ]
+  },
+  {
+   "system": "hermes-agent",
+   "nameEquals": [
+    "hermes-agent"
+   ]
+  },
+  {
+   "system": "claude",
+   "userAgentEquals": [
+    "Claude-User"
+   ]
+  }
+ ],
+ "infrastructure": [
+  {
+   "label": "Cloudflare MCP portal",
+   "userAgentEquals": [
+    "Cloudflare-MCP-Portal"
+   ]
+  }
+ ]
 }

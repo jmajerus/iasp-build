@@ -65,6 +65,9 @@ class MatchTable:
             table.providers[provider["slug"]] = provider
             table.provider_keys.add(normalize(provider["slug"]))
             table.provider_keys.add(normalize(provider.get("label", "")))
+            # A provider's alt labels are provider names too: never a system.
+            for alt in provider.get("altLabels", []) or []:
+                table.provider_keys.add(normalize(alt))
         # A label wins over another system's alt label: index labels first,
         # alt labels separately, and consult labels before alt labels.
         for system in raw.get("systems", []):
@@ -304,6 +307,19 @@ def resolve(contributor: Any, table: MatchTable) -> dict[str, Any]:
 
     model, model_warnings = _resolve_model(table, written, matched_label, bool(fields.get("unlisted")))
     warnings.extend(model_warnings)
+
+    # A provider-bound system officially runs only its provider's models: warn
+    # (never reject) on another maker's model. Checked only when the provider is
+    # itself a models.dev maker and the model's maker is known.
+    bound = system if system_result.get("slug") is not None else None
+    if (
+        bound is not None
+        and "provider-bound" in (bound.get("sets") or [])
+        and bound.get("provider") in table.makers
+        and model.get("maker")
+        and model["maker"] != bound["provider"]
+    ):
+        warnings.append("modelMakerMismatch")
 
     return {
         "input": fields,

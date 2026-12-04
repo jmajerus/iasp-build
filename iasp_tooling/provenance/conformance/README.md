@@ -5,7 +5,10 @@ provenance rules must pass them: the TypeScript package here, iasp-build's
 Python port, and any later one. If [../docs/DESIGN.md](../docs/DESIGN.md)
 and a fixture disagree, the fixture wins and the prose gets fixed.
 
-Fixture set version: **1** (2026-11-27). Match table schema: **1**.
+Fixture set version: **3** (2026-11-28; set 1 was 2026-11-27). Match table schema: **1**.
+
+- Set 2 adds provider alternative labels (`providers[].altLabels`), which count as provider names.
+- Set 3 adds the `modelMakerMismatch` warning for provider-bound systems (`systems[].sets` contains `provider-bound`).
 
 ## Files
 
@@ -32,6 +35,8 @@ Entries with `"fixture": true` are synthetic and exist only to exercise a rule:
 
 - `fixture-retired`: a retired system with alternative labels;
 - `fixture-shared-1`: a bare id listed under two makers.
+- the alternative label "Zhipu AI" on the `z-ai` provider (set 2);
+- `sets: ["provider-bound"]` on claude, claude-code, chatgpt, gemini, gemini-cli, muse and muse-code (set 3), as in the live scheme.
 
 Refreshing the table is a breaking change to the fixture set.
 
@@ -84,7 +89,7 @@ For a contributor `name`:
    step 1, that system matches.
 3. Otherwise the system is unresolved:
    - if `N(base)` (or `N(name)` when there's no tail) equals a provider's
-     label or slug, add `providerNotContributor`;
+     label, one of its `altLabels`, or its slug, add `providerNotContributor`;
    - else, if there was a tail, add `generativeTailUnknownName`.
 
 Only systems match: providers never do, and a slug is not a label.
@@ -134,6 +139,17 @@ explicit `model` wins over a tail. `written` is that string, trimmed.
    `local: true`, and `pickerLabel` set to the overlay label, with no warning.
 6. Otherwise the model is unresolved: match `unlisted` with no warning when the
    contributor has `unlisted: true`, else match `unresolved` with `unknownModel`.
+
+**Provider-bound systems.** When the matched system's `sets` contains
+`provider-bound`, the system officially runs only its provider's models. If
+all of the following hold, add `modelMakerMismatch`:
+
+- the system's `provider` is also a models.dev maker id;
+- the resolved model's `maker` is known;
+- the two differ.
+
+It's a warning only; the result is otherwise unchanged. No warning when the
+maker is null (reseller-qualified ids, unresolved models, local exceptions).
 
 A model that resolves ignores `unlisted`. So do `bareIdNoMaker` and
 `bareIdAmbiguous`: `unlisted` means models.dev doesn't have the model, while

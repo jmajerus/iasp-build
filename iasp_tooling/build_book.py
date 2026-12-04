@@ -1137,12 +1137,14 @@ def prepare_provenance() -> str | None:
 
     sources = table.sources
     systems = sources.get("generativeSystems", {})
+    overlay = sources.get("overlay", {})
     print(
-        "-- Provenance vocabulary: generative-systems v{v} ({log}), models.dev {md}, overlay rev {ov}{custom}".format(
+        "-- Provenance vocabulary: generative-systems v{v} ({log}), models.dev {md}, overlay rev {ov}{ovsrc}{custom}".format(
             v=systems.get("version", "?"),
             log=str(systems.get("log", "?"))[:8],
             md=sources.get("modelsDev", {}).get("snapshot", "?"),
-            ov=sources.get("overlay", {}).get("revision", "?"),
+            ov=overlay.get("revision", "?"),
+            ovsrc=f" ({overlay['source']})" if overlay.get("source") else "",
             custom=f" [table: {table_setting}]" if table_setting else "",
         )
     )

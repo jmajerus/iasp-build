@@ -1,5 +1,21 @@
 # Vendored match table
 
-`match-table.json` is copied unchanged from provenance-mcp `tables/match-table.json`
-(commit 4f1ae07, schema 1). Its `sources` field records the vocabulary it was built
-from. To refresh it, copy the newer file from provenance-mcp and run the test suite.
+`match-table.json` is the match table served by provenance-mcp at
+`GET http://provenance-mcp.localdomain:8000/api/match-table`, stored unchanged
+(schema 1). The served table is provenance-mcp's committed table plus the live
+generative-systems systems and the model overlay edited on the service's admin
+page (`sources.overlay.source: "service"`). The repo's `tables/match-table.json`
+only changes on provenance-mcp deploys, so it can lag the overlay.
+
+Its `sources` field records the vocabulary it was built from, and every build
+prints it. The `clients` section (MCP client identification for stamping) is not
+used at build time, and `systems[].sets` is read only for "provider-bound" (the
+`modelMakerMismatch` warning).
+
+To refresh it together with the conformance fixtures, run:
+
+    python3 -m iasp_tooling.scripts.vendor_provenance_conformance /path/to/provenance-mcp
+
+then run the test suite. Builds never fetch the table; only this script does,
+over the LAN. If the service is unreachable, `--table-from-repo` copies the
+checkout's `tables/match-table.json` instead.
