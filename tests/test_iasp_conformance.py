@@ -27,10 +27,13 @@ CASES = json.loads((HERE / "blocks.json").read_text(encoding="utf-8"))["cases"]
 VOCAB = TOOLING_ROOT / "vocab" / "iasp.ttl"
 FILTER = TOOLING_ROOT / "lua" / "iasp-semantics.lua"
 
-# Cases iasp-build knowingly reads differently, each with the reason. A listed case is checked to still fail, so when
-# one starts to pass, its entry has to be removed.
+# Under-review cases iasp-build knowingly reads differently: why, and the result it gives now. A listed case must give
+# exactly that result, so a fix (or any other change) means updating its entry, and a settled case can't be listed.
 KNOWN_DIFFERENCES = {
-    "note-bridge": "No class-order rule: a block with both note and bridge renders as a bridge block.",
+    "note-bridge": {
+        "reason": "No class-order rule: a block with both note and bridge renders as a bridge block.",
+        "result": [{"element": "div", "delivery_roles": ["bridge", "note"], "modifiers": [], "other_classes": []}],
+    },
 }
 
 
@@ -128,17 +131,19 @@ def normalize(elements):
     ]
 
 
-def test_known_differences_are_cases():
-    ids = {case["id"] for case in CASES}
-    assert [i for i in KNOWN_DIFFERENCES if i not in ids] == []
+def test_known_differences_are_under_review_cases():
+    by_id = {case["id"]: case for case in CASES}
+    for case_id, known in KNOWN_DIFFERENCES.items():
+        assert case_id in by_id and by_id[case_id]["status"] == "under-review", f"{case_id} must be an under-review case"
+        assert normalize(known["result"]) != normalize(by_id[case_id]["expect"])
 
 
 @pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc is required for the Lua filter")
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
 def test_conformance_case(case):
     got = normalize(read(case["markdown"]))
-    want = normalize(case["expect"])
-    if case["id"] in KNOWN_DIFFERENCES:
-        assert got != want, f"{case['id']} now passes; remove it from KNOWN_DIFFERENCES"
+    known = KNOWN_DIFFERENCES.get(case["id"])
+    if known:
+        assert got == normalize(known["result"]), f"{case['id']} changed; update or remove its KNOWN_DIFFERENCES entry"
     else:
-        assert got == want
+        assert got == normalize(case["expect"])
