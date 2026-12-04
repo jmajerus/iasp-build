@@ -54,6 +54,7 @@ class MatchTable:
     system_by_label: dict[str, dict[str, Any]] = field(default_factory=dict)
     system_by_alt: dict[str, dict[str, Any]] = field(default_factory=dict)
     makers: dict[str, str] = field(default_factory=dict)
+    maker_by_provider: dict[str, str] = field(default_factory=dict)
     models: list[dict[str, Any]] = field(default_factory=list)
     model_by_id: dict[str, dict[str, Any]] = field(default_factory=dict)
     overlay: list[dict[str, Any]] = field(default_factory=list)
@@ -76,6 +77,17 @@ class MatchTable:
             for alt in system.get("altLabels", []) or []:
                 table.system_by_alt.setdefault(normalize(alt), system)
         table.makers = {maker["id"]: maker.get("label") for maker in raw.get("makers", [])}
+        # The crosswalk is the only join between a generative-systems provider
+        # slug and a models.dev maker id (fixture set 4). One maker per provider.
+        seen_makers: set[str] = set()
+        for row in raw.get("crosswalk", []) or []:
+            provider, maker = row["provider"], row["maker"]
+            if maker not in table.makers:
+                raise ValueError(f"crosswalk {provider} -> {maker}: unknown maker")
+            if provider in table.maker_by_provider or maker in seen_makers:
+                raise ValueError(f"crosswalk repeats {provider} or {maker}")
+            table.maker_by_provider[provider] = maker
+            seen_makers.add(maker)
         table.models = list(raw.get("models", []))
         for row in table.models:
             table.model_by_id.setdefault(normalize(row["id"]), row)
@@ -309,16 +321,16 @@ def resolve(contributor: Any, table: MatchTable) -> dict[str, Any]:
     warnings.extend(model_warnings)
 
     # A provider-bound system officially runs only its provider's models: warn
-    # (never reject) on another maker's model. Checked only when the provider is
-    # itself a models.dev maker and the model's maker is known.
+    # (never reject) on another maker's model. The provider joins a maker only
+    # through the crosswalk; an unmapped provider, or an unknown model maker,
+    # is not judged.
     bound = system if system_result.get("slug") is not None else None
-    if (
-        bound is not None
-        and "provider-bound" in (bound.get("sets") or [])
-        and bound.get("provider") in table.makers
-        and model.get("maker")
-        and model["maker"] != bound["provider"]
-    ):
+    bound_maker = (
+        table.maker_by_provider.get(bound.get("provider"))
+        if bound is not None and "provider-bound" in (bound.get("sets") or [])
+        else None
+    )
+    if bound_maker and model.get("maker") and model["maker"] != bound_maker:
         warnings.append("modelMakerMismatch")
 
     return {

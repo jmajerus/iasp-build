@@ -9,8 +9,9 @@ only changes on provenance-mcp deploys, so it can lag the overlay.
 
 Its `sources` field records the vocabulary it was built from, and every build
 prints it. The `clients` section (MCP client identification for stamping) is not
-used at build time, and `systems[].sets` is read only for "provider-bound" (the
-`modelMakerMismatch` warning).
+used at build time. `systems[].sets` is read only for "provider-bound", and
+`crosswalk` only to join that system's provider to a maker; together they give
+the `modelMakerMismatch` warning.
 
 To refresh it together with the conformance fixtures, run:
 

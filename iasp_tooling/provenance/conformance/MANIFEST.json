@@ -1,14 +1,14 @@
 {
   "source": "provenance-mcp/conformance",
-  "commit": "681773f",
-  "fixtureSet": 3,
+  "commit": "ffa5da6",
+  "fixtureSet": 4,
   "files": {
-    "README.md": "e133c1efa1131f9991b9819f72fc167d1343bf08c852b1a35375a595bd0feee4",
+    "README.md": "784c57b88226c4f9f78bec51f03d866e30cc86dc56a4fa4949f08ec9348ab21d",
     "collaboration.json": "6d66a777c11434dfbb7dd4e07101cd215a44272c87f5d7f8a8fe1a27885925f3",
     "credit-line.json": "1066c0b55004c5bf65c8c62a3ddceb1665a1d0515705ccc572c86de8b3f21372",
     "kind.json": "290a23a23c04ad00cfdefee2e3820be288256a7de0f43eb489264e4cdf07014c",
     "match-system.json": "5305ea48bb0183cc0e844a7c6bfcefbab237639e1a8e3e3f27956c01e2b2b932",
-    "resolve-model.json": "e54c678a5bbf83bc112ae66b12c96bed4085d818a6a2b74c3bda56513cd1cbd1",
-    "table.json": "13dfecb7f0aee234ee28540b19d0ed2c19cdfc8c163efd16e5f5e0b63a841441"
+    "resolve-model.json": "63dab80595e441330f0b7dab36abe796a4fc21fdcdb12c7106d1ccfdc9f26e68",
+    "table.json": "4cf15d1ae54268e0e873159915ac5f3d1164a194c60a231b85cd5e29d58e5f02"
   }
 }

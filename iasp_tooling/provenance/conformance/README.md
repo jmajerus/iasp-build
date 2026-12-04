@@ -5,10 +5,11 @@ provenance rules must pass them: the TypeScript package here, iasp-build's
 Python port, and any later one. If [../docs/DESIGN.md](../docs/DESIGN.md)
 and a fixture disagree, the fixture wins and the prose gets fixed.
 
-Fixture set version: **3** (2026-11-28; set 1 was 2026-11-27). Match table schema: **1**.
+Fixture set version: **4** (2026-11-29; set 1 was 2026-11-27). Match table schema: **1**.
 
 - Set 2 adds provider alternative labels (`providers[].altLabels`), which count as provider names.
 - Set 3 adds the `modelMakerMismatch` warning for provider-bound systems (`systems[].sets` contains `provider-bound`).
+- Set 4 adds `crosswalk`, the only join between a generative-systems provider slug and a models.dev maker id. Same-string pairs are listed too.
 
 ## Files
 
@@ -37,6 +38,7 @@ Entries with `"fixture": true` are synthetic and exist only to exercise a rule:
 - `fixture-shared-1`: a bare id listed under two makers.
 - the alternative label "Zhipu AI" on the `z-ai` provider (set 2);
 - `sets: ["provider-bound"]` on claude, claude-code, chatgpt, gemini, gemini-cli, muse and muse-code (set 3), as in the live scheme.
+- `crosswalk` (set 4), including `z-ai` → `zai`. `fixture-bound-zai` and `fixture-unmapped` exist only to exercise that join.
 
 Refreshing the table is a breaking change to the fixture set.
 
@@ -128,28 +130,31 @@ explicit `model` wins over a tail. `written` is that string, trimmed.
 3. **Bare id:** compare it with the id part of every row.
    - exactly one maker row has it: match `modelId`;
    - two or more maker rows have it: unresolved, `bareIdAmbiguous`;
-   - only non-maker rows have it: unresolved, `bareIdNoMaker`.
+   - only rows whose provider is outside this table's originator census have it: unresolved, `bareIdNoMaker`. A provider outside the census is not the originator of those rows. A deprecated model whose provider is in the census still resolves, with that maker. `status` is not read.
 4. **Display name:** compare with the `name` of maker rows only, first as
    written, then as `"<system label> <model>"`. That second form restores
    prefixes stripped by Concept Clusters, as in "Claude (Opus 5.5)". Match
    `modelName`. A name shared by two or more maker rows does not match at this step.
-5. **Overlay label:** compare with overlay labels in the same two forms.
-   An overlay entry's `systems` list scopes pickers only. It does not restrict matching.
-   Match `overlayLabel`. A `local` overlay entry gives `id: null`,
-   `local: true`, and `pickerLabel` set to the overlay label, with no warning.
+5. **Catalog alias:** compare with alias labels in the same two forms. The
+   schema 1 fixtures store aliases in `overlay`. Schema 2 stores them in
+   `modelAliases` and uses `overlay` for system picker offers. Match
+   `overlayLabel`. A local alias gives `id: null`, `local: true`, and
+   `pickerLabel` set to the alias label, with no warning.
 6. Otherwise the model is unresolved: match `unlisted` with no warning when the
    contributor has `unlisted: true`, else match `unresolved` with `unknownModel`.
 
 **Provider-bound systems.** When the matched system's `sets` contains
-`provider-bound`, the system officially runs only its provider's models. If
-all of the following hold, add `modelMakerMismatch`:
+`provider-bound`, the system officially runs only its provider's models. The
+provider joins a maker only through `crosswalk`. If all of the following
+hold, add `modelMakerMismatch`:
 
-- the system's `provider` is also a models.dev maker id;
+- `crosswalk` maps the system's `provider` to a maker id;
 - the resolved model's `maker` is known;
-- the two differ.
+- the two maker ids differ.
 
 It's a warning only; the result is otherwise unchanged. No warning when the
-maker is null (reseller-qualified ids, unresolved models, local exceptions).
+provider is unmapped, or when the maker is null (reseller-qualified ids,
+unresolved models, local exceptions).
 
 A model that resolves ignores `unlisted`. So do `bareIdNoMaker` and
 `bareIdAmbiguous`: `unlisted` means models.dev doesn't have the model, while
@@ -164,7 +169,7 @@ Result fields:
 | `name` | the models.dev name |
 | `maker` | the row's provider, if it is a maker, else `null` |
 | `makerLabel` | the maker's label |
-| `pickerLabel` | the first overlay label whose `model` is `id`, else `null` |
+| `pickerLabel` | the first catalog alias whose `model` is `id`, else `null` |
 | `local` | `true` only for a local overlay entry |
 | `written` | the model string as written |
 | `match` | how it matched |
