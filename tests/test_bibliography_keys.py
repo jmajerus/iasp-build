@@ -1,0 +1,50 @@
+"""The pre-Pandoc citation check accepts BibLaTeX `ids` aliases, as citeproc does."""
+
+from __future__ import annotations
+
+import pytest
+
+from iasp_tooling import build_book
+
+BIB = """\
+@book{taylor1979liberty,
+  title = {What's Wrong with Negative Liberty},
+  author = {Taylor, Charles},
+  year = 1979,
+  ids = {oldkey1979, older:key}
+}
+
+@article{smith2001word,
+  title = {A title that mentions ids = {notakey} inline},
+  IDS = "smithold"
+}
+"""
+
+
+@pytest.fixture
+def bib(tmp_path, monkeypatch):
+    path = tmp_path / "references.bib"
+    path.write_text(BIB, encoding="utf-8")
+    monkeypatch.setattr(build_book, "BIBLIOGRAPHY_FILES", [path])
+    return path
+
+
+def test_collects_entry_keys_and_ids_aliases(bib):
+    assert build_book.collect_bibliography_keys() == {
+        "taylor1979liberty",
+        "oldkey1979",
+        "older:key",
+        "smith2001word",
+        "smithold",
+    }
+
+
+def test_old_key_passes_and_unknown_key_fails(bib, tmp_path, monkeypatch):
+    monkeypatch.setattr(build_book, "ROOT", tmp_path)
+    chapter = tmp_path / "ch.md"
+    chapter.write_text("Old [@oldkey1979, p. 3], new [@taylor1979liberty].\n", encoding="utf-8")
+    build_book.verify_citations([str(chapter)])
+
+    chapter.write_text("Gone [@gone1999].\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        build_book.verify_citations([str(chapter)])

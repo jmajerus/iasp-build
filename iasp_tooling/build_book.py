@@ -367,6 +367,10 @@ NCX_LINK_PATTERN = re.compile(r'(?P<prefix>content src=")text/#(?P<ident>[^"#]+)
 ID_ATTR_PATTERN = re.compile(r'id="([^"\s]+)"')
 CITATION_PATTERN = re.compile(r'(?<![A-Za-z0-9_])@([A-Za-z0-9][\w:.-]*)')
 BIB_ENTRY_PATTERN = re.compile(r'@\w+\s*\{\s*([^,\s]+)', re.MULTILINE)
+# BibLaTeX `ids = {old1, old2}`: earlier keys of an entry. Pandoc's citeproc
+# resolves them, so a citekey renamed in Zotero (old key kept in Extra as
+# `tex.ids: oldkey`) still cites until the manuscript is updated.
+BIB_IDS_PATTERN = re.compile(r'^\s*ids\s*=\s*(?:\{([^{}]*)\}|"([^"]*)")', re.MULTILINE | re.IGNORECASE)
 
 XHTML_NS = "http://www.w3.org/1999/xhtml"
 EPUB_NS = "http://www.idpf.org/2007/ops"
@@ -1423,6 +1427,9 @@ def collect_bibliography_keys() -> set[str]:
             continue
         for match in BIB_ENTRY_PATTERN.finditer(text):
             keys.add(match.group(1).strip())
+        for match in BIB_IDS_PATTERN.finditer(text):
+            aliases = match.group(1) if match.group(1) is not None else match.group(2)
+            keys.update(alias.strip() for alias in aliases.split(",") if alias.strip())
     return keys
 
 
