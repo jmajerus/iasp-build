@@ -39,6 +39,21 @@ def test_collects_entry_keys_and_ids_aliases(bib):
     }
 
 
+def test_one_line_entries_and_non_entries():
+    text = """\
+@comment{ notes about @book{commentkey, ids = {notakey}} }
+@string{pub = {Oxford}}
+@book{compact2020, ids = {compactold}, title = {One, line}}
+@misc(paren2021, ids = "parenold", note = {see @fake{x}})
+"""
+    assert build_book.bibliography_keys_from_text(text) == {
+        "compact2020",
+        "compactold",
+        "paren2021",
+        "parenold",
+    }
+
+
 def test_old_key_passes_and_unknown_key_fails(bib, tmp_path, monkeypatch):
     monkeypatch.setattr(build_book, "ROOT", tmp_path)
     chapter = tmp_path / "ch.md"

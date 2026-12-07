@@ -366,11 +366,8 @@ NAV_LINK_PATTERN = re.compile(r'(?P<prefix>href=")text/#(?P<ident>[^"#]+)(?P<suf
 NCX_LINK_PATTERN = re.compile(r'(?P<prefix>content src=")text/#(?P<ident>[^"#]+)(?P<suffix>")')
 ID_ATTR_PATTERN = re.compile(r'id="([^"\s]+)"')
 CITATION_PATTERN = re.compile(r'(?<![A-Za-z0-9_])@([A-Za-z0-9][\w:.-]*)')
-BIB_ENTRY_PATTERN = re.compile(r'@\w+\s*\{\s*([^,\s]+)', re.MULTILINE)
-# BibLaTeX `ids = {old1, old2}`: earlier keys of an entry. Pandoc's citeproc
-# resolves them, so a citekey renamed in Zotero (old key kept in Extra as
-# `tex.ids: oldkey`) still cites until the manuscript is updated.
-BIB_IDS_PATTERN = re.compile(r'^\s*ids\s*=\s*(?:\{([^{}]*)\}|"([^"]*)")', re.MULTILINE | re.IGNORECASE)
+BIB_ENTRY_START = re.compile(r'@\s*(\w+)\s*([{(])')
+BIB_NON_ENTRY_TYPES = {"comment", "string", "preamble"}
 
 XHTML_NS = "http://www.w3.org/1999/xhtml"
 EPUB_NS = "http://www.idpf.org/2007/ops"
@@ -1416,6 +1413,74 @@ def enable_citations(cmd: list[str]) -> None:
         cmd += ["--lua-filter", str(REFERENCES_RUNNING_HEAD_FILTER)]
 
 
+def _split_top_level(body: str) -> list[str]:
+    """Split an entry body at commas outside braces and quotes."""
+    parts: list[str] = []
+    depth = 0
+    in_quotes = False
+    start = 0
+    for i, ch in enumerate(body):
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        elif ch == '"' and depth == 0:
+            in_quotes = not in_quotes
+        elif ch == "," and depth == 0 and not in_quotes:
+            parts.append(body[start:i])
+            start = i + 1
+    parts.append(body[start:])
+    return parts
+
+
+def bibliography_keys_from_text(text: str) -> set[str]:
+    """Citation keys a .bib text defines: each entry's key and its `ids` aliases.
+
+    BibLaTeX `ids = {old1, old2}` lists an entry's earlier keys. Pandoc's
+    citeproc resolves them, so a citekey renamed in Zotero (the old key kept in
+    Extra as `tex.ids: oldkey`) still cites until the manuscript is updated.
+    Entries are parsed whole, so one-line entries work, and @comment, @string
+    and @preamble blocks contribute nothing.
+    """
+    keys: set[str] = set()
+    pos = 0
+    while True:
+        match = BIB_ENTRY_START.search(text, pos)
+        if not match:
+            return keys
+        opener = match.group(2)
+        closer = "}" if opener == "{" else ")"
+        depth = 0
+        end = len(text)
+        for i in range(match.end() - 1, len(text)):
+            ch = text[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+            if opener == "(" and ch == ")" and depth == 0:
+                end = i
+                break
+            if opener == "{" and ch == "}" and depth == 0:
+                end = i
+                break
+        pos = end + 1
+        if match.group(1).lower() in BIB_NON_ENTRY_TYPES:
+            continue
+        parts = _split_top_level(text[match.end():end])
+        key = parts[0].strip()
+        if key:
+            keys.add(key)
+        for field_text in parts[1:]:
+            name, sep, value = field_text.partition("=")
+            if not sep or name.strip().lower() != "ids":
+                continue
+            value = value.strip()
+            if len(value) >= 2 and value[0] + value[-1] in ("{}", '""'):
+                value = value[1:-1]
+            keys.update(alias.strip() for alias in value.split(",") if alias.strip())
+
+
 def collect_bibliography_keys() -> set[str]:
     keys: set[str] = set()
     for bib in BIBLIOGRAPHY_FILES:
@@ -1425,11 +1490,7 @@ def collect_bibliography_keys() -> set[str]:
             text = bib.read_text(encoding="utf-8")
         except OSError:
             continue
-        for match in BIB_ENTRY_PATTERN.finditer(text):
-            keys.add(match.group(1).strip())
-        for match in BIB_IDS_PATTERN.finditer(text):
-            aliases = match.group(1) if match.group(1) is not None else match.group(2)
-            keys.update(alias.strip() for alias in aliases.split(",") if alias.strip())
+        keys |= bibliography_keys_from_text(text)
     return keys
 
 
