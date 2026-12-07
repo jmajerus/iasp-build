@@ -1433,6 +1433,38 @@ def _split_top_level(body: str) -> list[str]:
     return parts
 
 
+def _entry_body_end(text: str, start: int, opener: str) -> int:
+    """Index of the delimiter closing an entry whose body starts at ``start``.
+
+    Braces nest everywhere, as BibTeX requires them balanced even inside
+    quoted values. Quotes, and for ``@type(...)`` entries parentheses, count
+    only at the body's top level, so `title = "A (draft)"` or a quoted `}`
+    group does not end the entry. Returns len(text) when unterminated.
+    """
+    closer = "}" if opener == "{" else ")"
+    depth = 0
+    parens = 0
+    in_quotes = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            if depth == 0 and closer == "}" and not in_quotes:
+                return i
+            depth = max(depth - 1, 0)
+        elif depth == 0 and ch == '"':
+            in_quotes = not in_quotes
+        elif depth == 0 and not in_quotes and closer == ")":
+            if ch == "(":
+                parens += 1
+            elif ch == ")":
+                if parens == 0:
+                    return i
+                parens -= 1
+    return len(text)
+
+
 def bibliography_keys_from_text(text: str) -> set[str]:
     """Citation keys a .bib text defines: each entry's key and its `ids` aliases.
 
@@ -1448,22 +1480,7 @@ def bibliography_keys_from_text(text: str) -> set[str]:
         match = BIB_ENTRY_START.search(text, pos)
         if not match:
             return keys
-        opener = match.group(2)
-        closer = "}" if opener == "{" else ")"
-        depth = 0
-        end = len(text)
-        for i in range(match.end() - 1, len(text)):
-            ch = text[i]
-            if ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-            if opener == "(" and ch == ")" and depth == 0:
-                end = i
-                break
-            if opener == "{" and ch == "}" and depth == 0:
-                end = i
-                break
+        end = _entry_body_end(text, match.end(), match.group(2))
         pos = end + 1
         if match.group(1).lower() in BIB_NON_ENTRY_TYPES:
             continue

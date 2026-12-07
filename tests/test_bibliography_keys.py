@@ -54,6 +54,21 @@ def test_one_line_entries_and_non_entries():
     }
 
 
+def test_quoted_values_do_not_end_entries():
+    text = """\
+@article(parenq, title = "A parenthesized title (draft)", ids = {oldparen})
+@article{braceq, title = "Quoted {\\"}brace{\\"} and {a} text", ids = {oldbrace}}
+@book{after, title = {x}}
+"""
+    assert build_book.bibliography_keys_from_text(text) == {
+        "parenq",
+        "oldparen",
+        "braceq",
+        "oldbrace",
+        "after",
+    }
+
+
 def test_old_key_passes_and_unknown_key_fails(bib, tmp_path, monkeypatch):
     monkeypatch.setattr(build_book, "ROOT", tmp_path)
     chapter = tmp_path / "ch.md"
