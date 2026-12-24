@@ -82,3 +82,7 @@ def test_ghost_export_reads_the_same_class_names(tmp_path):
     assert export(".note .insight-major") == export(".note .insight .major")
     assert BRIDGE_STYLE["bg"] in export(".note .bridge")
     assert export(".note .bridge") == export(".bridge .note")
+    # orientation is a label of navigation, not a class name, so it gets the default note style.
+    assert VARIANT_STYLES["navigation"]["bg"] in export(".note .navigation")
+    assert VARIANT_STYLES["navigation"]["bg"] not in export(".note .orientation")
+    assert VARIANT_STYLES["insight"]["bg"] in export(".note .orientation")
