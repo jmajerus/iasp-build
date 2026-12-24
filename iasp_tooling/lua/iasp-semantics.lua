@@ -61,10 +61,10 @@ local function enforce_section_visibility(el)
 
   for _, cls in ipairs(el.classes) do
     local lowered = cls:lower()
-    if lowered == "frontmatter" and not frontmatter_enabled() then
+    if (lowered == "front-matter" or lowered == "frontmatter") and not frontmatter_enabled() then
       return false, false
     end
-    if lowered == "backmatter" and not backmatter_enabled() then
+    if (lowered == "back-matter" or lowered == "backmatter") and not backmatter_enabled() then
       return false, false
     end
   end
@@ -1033,7 +1033,9 @@ local SEMANTIC_CLASS_MAP = {
   subchapter = "subchapter",
   section = "section",
   subsection = "subsection",
+  ["front-matter"] = "frontmatter",
   frontmatter = "frontmatter",
+  ["back-matter"] = "backmatter",
   backmatter = "backmatter",
   toc = "toc",
   dedication = "dedication",
@@ -1050,6 +1052,7 @@ local SEMANTIC_CLASS_MAP = {
   abstract = "abstract",
   contribution = "contribution",
   colophon = "colophon",
+  endnotes = "footnotes",
   footnotes = "footnotes",
   glossary = "glossary",
   index = "index",
@@ -1245,7 +1248,6 @@ local NOTE_VARIANT_CONFIG = {
   contrast       = { env = "noteboxcontrast" },
   transition     = { env = "noteboxtransition" },
   navigation     = { env = "noteboxnavigation" },
-  bridge         = { env = "noteboxbridge" },
   usage          = { env = "noteboxusage" },
   integration    = { env = "noteboxintegration" },
   responsibility = { env = "noteboxresponsibility" },
@@ -1265,10 +1267,7 @@ local NOTE_VARIANT_CONFIG = {
 -- Derive NOTE_VARIANTS list from config keys for backwards compatibility
 local NOTE_VARIANTS = {}
 for variant, _ in pairs(NOTE_VARIANT_CONFIG) do
-  -- Skip compound variants like "insight-major" (handled specially)
-  if not variant:match("-") then
-    table.insert(NOTE_VARIANTS, variant)
-  end
+  table.insert(NOTE_VARIANTS, variant)
 end
 
 -- Helper to get LaTeX environment for a variant
@@ -1345,15 +1344,11 @@ note_variant = function(div)
     return nil
   end
 
-  -- Treat ::: note.insight.major as a distinct "insight-major" variant
-  local has_insight = has_class(div, "insight")
-  local has_major   = has_class(div, "major")
-
-  if has_insight and has_major then
+  -- insight-major is one term, written .insight-major or .insight .major
+  if has_class(div, "insight-major") or (has_class(div, "insight") and has_class(div, "major")) then
     return "insight-major"
   end
 
-  -- Fallback: simple variants
   for _, candidate in ipairs(NOTE_VARIANTS) do
     if has_class(div, candidate) then
       return candidate

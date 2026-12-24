@@ -354,8 +354,8 @@ staging, making it ideal for technical briefs and annex explainer docs.
 The `articles` target walks the flat `articles/` directory and only
 rebuilds PDFs whose sources are newer (or missing), so rerunning it is
 cheap.
-It also suppresses any blocks/headings tagged `.frontmatter` or
-`.backmatter` so you can reuse the same source file without the
+It also suppresses any blocks/headings tagged `.front-matter` or
+`.back-matter` (or `.frontmatter`, `.backmatter`) so you can reuse the same source file without the
 dedication, copyright, or appendix scaffolding leaking into the article
 PDF. Metadata gains `article-slug` so downstream automation can track
 provenance unambiguously.
@@ -454,10 +454,11 @@ The build filter maps these classes to the matching EPUB semantics, so
 both CSS and LaTeX receive consistent signals. Current aliases include:
 
 `callout`, `sidebar`, `sidebar-inline`, `epigraph`, `epigraph-inline`,
-`bridge`, `part`, `chapter`, `appendix`, `frontmatter`, `backmatter`,
+`bridge`, `part`, `chapter`, `appendix`, `front-matter`
+(`frontmatter`), `back-matter` (`backmatter`),
 `toc`, `dedication`, `preface`, `introduction`, `conclusion`,
 `epilogue`, `prologue`, `acknowledgments`, `summary`, `abstract`,
-`footnotes`, and `glossary`.
+`endnotes` (`footnotes`), and `glossary`.
 
 Legacy `{epub:type="…"}` syntax still works, but the shorthand is now
 the canonical authoring form and keeps intent decoupled from any single
