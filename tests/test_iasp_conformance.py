@@ -29,12 +29,7 @@ FILTER = TOOLING_ROOT / "lua" / "iasp-semantics.lua"
 
 # Under-review cases iasp-build knowingly reads differently: why, and the result it gives now. A listed case must give
 # exactly that result, so a fix (or any other change) means updating its entry, and a settled case can't be listed.
-KNOWN_DIFFERENCES = {
-    "note-bridge": {
-        "reason": "No class-order rule: a block with both note and bridge renders as a bridge block.",
-        "result": [{"element": "div", "delivery_roles": ["bridge", "note"], "modifiers": [], "other_classes": []}],
-    },
-}
+KNOWN_DIFFERENCES = {}
 
 
 def load_terms(path=VOCAB):

@@ -354,8 +354,8 @@ staging, making it ideal for technical briefs and annex explainer docs.
 The `articles` target walks the flat `articles/` directory and only
 rebuilds PDFs whose sources are newer (or missing), so rerunning it is
 cheap.
-It also suppresses any blocks/headings tagged `.frontmatter` or
-`.backmatter` so you can reuse the same source file without the
+It also suppresses any blocks/headings tagged `.front-matter` or
+`.back-matter` (or `.frontmatter`, `.backmatter`) so you can reuse the same source file without the
 dedication, copyright, or appendix scaffolding leaking into the article
 PDF. Metadata gains `article-slug` so downstream automation can track
 provenance unambiguously.
@@ -454,10 +454,11 @@ The build filter maps these classes to the matching EPUB semantics, so
 both CSS and LaTeX receive consistent signals. Current aliases include:
 
 `callout`, `sidebar`, `sidebar-inline`, `epigraph`, `epigraph-inline`,
-`bridge`, `part`, `chapter`, `appendix`, `frontmatter`, `backmatter`,
+`bridge`, `part`, `chapter`, `appendix`, `front-matter`
+(`frontmatter`), `back-matter` (`backmatter`),
 `toc`, `dedication`, `preface`, `introduction`, `conclusion`,
 `epilogue`, `prologue`, `acknowledgments`, `summary`, `abstract`,
-`footnotes`, and `glossary`.
+`endnotes` (`footnotes`), and `glossary`.
 
 Legacy `{epub:type="…"}` syntax still works, but the shorthand is now
 the canonical authoring form and keeps intent decoupled from any single
@@ -505,7 +506,7 @@ Need the inline sidebar glyph on its own line (so the first bullet or paragraph 
 
 Badge vs. glyph header styles are now independent of layout: add `.sidebar-badge` (or `data-marker="badge"`) to force the SIDEBAR badge row, or `.sidebar-glyph` / `data-marker="glyph"` to keep the inline glyph even on `.sidebar-block` entries. `.sidebar-block` still controls width/margins, while the marker choice only affects the header treatment.
 
-If you want callouts, notes, examples, definitions, and bridge heads to show a badge row automatically, flip `layout.named_block_badges` to `true` inside `iasp-config.yaml`. That switch sets a project-wide default that the Lua filter reads from build metadata. Authors can still override it: add `.badge` or `data-marker="badge"` on any individual block to force the label, or `.nobadge` / `.no-badge` / `.badge-off` when you want to suppress the badge even though the global default is on. Any explicit glyph hint (`glyph="✶"`, `section-glyph="✶"`, `.sidebar-glyph`, `data-marker="glyph"`, etc.) is treated the same as `.nobadge` so glyph-heavy blocks never receive both treatments. Plain `.note` blocks can opt into the global behavior via `layout.named_note_badges`; variant notes such as `.note.insight`, `.note.warning`, `.note.breadcrumb`, `.note.contrast`, `.note.transition`, `.note.navigation`, `.note.bridge`, `.note.usage`, `.note.integration`, `.note.responsibility`, `.note.reflexive`, `.note.synthesis`, `.note.disclosure`, `.note.misuse`, `.note.diagnostic`, or `.note.closing` skip auto-badging unless you add `.badge`, in which case the badge label reflects the qualifier (e.g., `INSIGHT`, `BREADCRUMB`, `DIAGNOSTIC`).
+If you want callouts, notes, examples, definitions, and bridge heads to show a badge row automatically, flip `layout.named_block_badges` to `true` inside `iasp-config.yaml`. That switch sets a project-wide default that the Lua filter reads from build metadata. Authors can still override it: add `.badge` or `data-marker="badge"` on any individual block to force the label, or `.nobadge` / `.no-badge` / `.badge-off` when you want to suppress the badge even though the global default is on. Any explicit glyph hint (`glyph="✶"`, `section-glyph="✶"`, `.sidebar-glyph`, `data-marker="glyph"`, etc.) is treated the same as `.nobadge` so glyph-heavy blocks never receive both treatments. Plain `.note` blocks can opt into the global behavior via `layout.named_note_badges`; variant notes such as `.note.insight`, `.note.warning`, `.note.breadcrumb`, `.note.contrast`, `.note.transition`, `.note.navigation`, `.note.usage`, `.note.integration`, `.note.responsibility`, `.note.reflexive`, `.note.synthesis`, `.note.disclosure`, `.note.misuse`, `.note.diagnostic`, or `.note.closing` skip auto-badging unless you add `.badge`, in which case the badge label reflects the qualifier (e.g., `INSIGHT`, `BREADCRUMB`, `DIAGNOSTIC`).
 
 When you need the badge or glyph backgrounds to skew lighter/darker globally, start with the discrete palettes exposed via `layout.glyph_background_palette` and `layout.badge_background_palette`. Valid names (`balanced`, `subtle`, `contrast`, `bright`, `neutral`) map to vetted luma offsets so you can jump between predictable looks without hand-tuning decimals. Leave the palette blank if you prefer manual control—`layout.glyph_background_luma_offset` and `layout.badge_background_luma_offset` still accept floats (or percents) roughly between `-0.2` (darker) and `+0.2` (brighter). The PDF build now resolves those offsets in Python, emitting literal color mixes for each badge/glyph variant instead of doing runtime math in XeLaTeX, so the chips stay tied to their source accent colors with no surprise gray clamps. EPUB/HTML continue to receive the resolved offsets via generated CSS custom properties so themes can implement their own guard rails if needed.
 Need a harsher change? Toggle `layout.glyph_background_force_white` to bypass the mix entirely and render those glyph chips on a neutral white backdrop across EPUB/HTML and the PDF badge headers.
