@@ -32,7 +32,7 @@ Pick whichever syntax feels natural. The brace form is the canonical one, while 
 
 - `.note.idea` – inline 💡 glyph.
 - `.note.insight` – asterism row.
-- `.note.insight.major` – badge strip.
+- `.note.insight.major` or `.note.insight-major` – badge strip. Both spell one term, `insight-major`.
 - `.note.warning` – warning badge.
 - `.note.breadcrumb` – directional chevron (pair with `.badge` for the `BREADCRUMB` label).
 - `.note.transition` – inline ⇥ glyph for handoff moments, scene shifts, or narrative pivots.
@@ -42,9 +42,7 @@ Pick whichever syntax feels natural. The brace form is the canonical one, while 
 - `.note.reflexive` – slate ⟲ badge for reflexive cautions or self-scrutiny.
 - `.note.synthesis` – green ⊕ badge for synthesis blocks that integrate multiple strands into a single takeaway.
 - `.note.disclosure` – violet ◊ badge for transparency notes (assumptions, limits, or what is being disclosed).
-- `.note.orientation` – teal badge with ⇢, meant for “Reader Navigation” breadcrumbs and orientation guides.
 - `.note.navigation` – teal badge with ⇢, meant for “Reader Navigation” breadcrumbs and orientation guides.
-- `.note.bridge` – lavender badge mirroring the Series bridge palette when stitching concepts together inside a chapter/appendix.
 - `.note.contrast` – inline ⇆ glyph for short “compare/contrast” clarifications between frameworks.
 - `.note.misuse` – red badge with ✕ whenever you’re flagging common misreadings or “don’t weaponize this” cautions.
 - `.note.diagnostic` – blue badge with 🔍 for pattern-recognition checklists and “diagnostic note” callouts.
@@ -53,6 +51,8 @@ Pick whichever syntax feels natural. The brace form is the canonical one, while 
 - `.note.context` – warm slate ◉ badge for contextual framing that sets the scene or establishes background.
 - `.note.scope` – warm copper ◎ badge for scope notes that delimit boundaries, applicability, or evidentiary thresholds.
 - `.note.checklist` – teal ☐ badge for indicative checklists, verification criteria, or structured evidence markers.
+
+A bridge is a block of its own (`::: bridge`), not a kind of note. A block that names both prints as a bridge. For a short hand-off inside a note, use `.note.transition`.
 
 **Full-page layout**: add `.layout-fullpage` to any top-level fenced block (bridge, table wrapper, jumbo callout, etc.) when it needs the entire spread. The Lua filter forces a break before *and* after the block in PDF/DOCX/RTF builds, so wide tables start at the top of a page and the following content resumes on a fresh page even if the table itself spills beyond one page. Tables can also auto-promote to full-page when they reach a configured row threshold (see `layout.table_fullpage_min_rows` in iasp-config.yaml). Auto-promoted tables receive a `.table-fullpage` class you can style.
 

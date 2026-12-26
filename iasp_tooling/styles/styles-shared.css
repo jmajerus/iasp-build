@@ -242,13 +242,6 @@ h3[epub|type~="subchapter"] {
   --note-marker-bg: rgba(15, 107, 117, 0.16);
 }
 
-[epub|type~="note"].bridge {
-  --note-border-color: #6f58b9;
-  --note-background-color: #f4f0ff;
-  --note-marker-color: #4a3792;
-  --note-marker-bg: rgba(111, 88, 185, 0.17);
-}
-
 [epub|type~="note"].usage {
   --note-border-color: #3b6ea8;
   --note-background-color: #eef4fa;
@@ -341,7 +334,8 @@ h3[epub|type~="subchapter"] {
 }
 
 [epub|type~="note"].idea,
-[epub|type~="note"].insight {
+[epub|type~="note"].insight,
+[epub|type~="note"].insight-major {
   --note-border-color: #d9a300;
   --note-background-color: #fff6d1;
 }

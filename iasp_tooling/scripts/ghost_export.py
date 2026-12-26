@@ -58,9 +58,7 @@ VARIANT_STYLES: dict[str, dict] = {
     "synthesis":      _V(bg="#e8f5e9", border="#388e3c", badge_bg="#388e3c", badge_fg="#ffffff", glyph="⊕", label="SYNTHESIS"),
     "disclosure":     _V(bg="#f3e5f5", border="#7b1fa2", badge_bg="#7b1fa2", badge_fg="#ffffff", glyph="◊", label="DISCLOSURE"),
     "ai":             _V(bg="#eef6ff", border="#2563eb", badge_bg="#1d4ed8", badge_fg="#ffffff", glyph="◇", label="AI DISCLOSURE"),
-    "orientation":    _V(bg="#e0f2f1", border="#00796b", badge_bg="#00796b", badge_fg="#ffffff", glyph="⇢", label="ORIENTATION"),
     "navigation":     _V(bg="#e0f2f1", border="#00796b", badge_bg="#00796b", badge_fg="#ffffff", glyph="⇢", label="NAVIGATION"),
-    "bridge":         _V(bg="#ede7f6", border="#673ab7", badge_bg="#673ab7", badge_fg="#ffffff", glyph="—",  label="BRIDGE"),
     "contrast":       _V(bg="#fff3e0", border="#f57c00", badge_bg="#f57c00", badge_fg="#ffffff", glyph="⇆", label="CONTRAST", glyph_only=True),
     "misuse":         _V(bg="#ffebee", border="#c62828", badge_bg="#c62828", badge_fg="#ffffff", glyph="✕", label="MISUSE"),
     "diagnostic":     _V(bg="#e3f2fd", border="#1565c0", badge_bg="#1565c0", badge_fg="#ffffff", glyph="🔍", label="DIAGNOSTIC"),
@@ -487,6 +485,11 @@ class GhostExporter:
         if "article" in classes:
             return self._render_mixed(fence.children, base_dir)
 
+        # --- Bridge (block-level), before note: a block that names both is a bridge, as in the PDF ---
+        if "bridge" in classes:
+            inner = self._render_inner_markdown(fence.children, base_dir)
+            return wrap_block(inner, BRIDGE_STYLE)
+
         # --- Note variants ---
         if "note" in classes:
             variant = self._detect_note_variant(classes)
@@ -505,11 +508,6 @@ class GhostExporter:
         if "callout" in classes:
             inner = self._render_inner_markdown(fence.children, base_dir)
             return wrap_block(inner, CALLOUT_STYLE)
-
-        # --- Bridge (block-level) ---
-        if "bridge" in classes:
-            inner = self._render_inner_markdown(fence.children, base_dir)
-            return wrap_block(inner, BRIDGE_STYLE)
 
         # --- Example ---
         if "example" in classes:
@@ -556,6 +554,10 @@ class GhostExporter:
         if "article" in classes:
             return self._render_inner_markdown(fence.children, base_dir)
 
+        if "bridge" in classes:
+            inner = self._render_inner_markdown(fence.children, base_dir)
+            return wrap_block(inner, BRIDGE_STYLE)
+
         if "note" in classes:
             variant = self._detect_note_variant(classes)
             style = VARIANT_STYLES.get(variant, VARIANT_STYLES["insight"])
@@ -571,10 +573,6 @@ class GhostExporter:
         if "callout" in classes:
             inner = self._render_inner_markdown(fence.children, base_dir)
             return wrap_block(inner, CALLOUT_STYLE)
-
-        if "bridge" in classes:
-            inner = self._render_inner_markdown(fence.children, base_dir)
-            return wrap_block(inner, BRIDGE_STYLE)
 
         if "example" in classes:
             inner = self._render_inner_markdown(fence.children, base_dir)
@@ -632,7 +630,8 @@ class GhostExporter:
 
     @staticmethod
     def _detect_note_variant(classes: list[str]) -> str:
-        if "insight" in classes and "major" in classes:
+        # insight-major is one term, written .insight-major or .insight .major
+        if "insight-major" in classes or ("insight" in classes and "major" in classes):
             return "insight-major"
         for v in VARIANT_STYLES:
             if v in classes:
