@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import json
 from pathlib import Path
 import sys
@@ -394,3 +395,83 @@ def test_bracketed_spans_read_as_pandoc_reads_them(source, expected):
 )
 def test_text_that_is_not_a_span_is_left_alone(source):
     assert rewrite_bracketed_spans(source) == source
+
+
+def _render(tmp_path: Path, source: str) -> str:
+    article = tmp_path / "essay.md"
+    article.write_text(source, encoding="utf-8")
+    return re.sub(r"\n{2,}", "\n\n", GhostExporter(tmp_path)._render_document(article)).strip()
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "::: {.draft}\nSECRET\n:::",
+        "::: draft\nSECRET\n:::",
+        "::: {.note .insight .Draft}\nSECRET\n:::",
+        "::: {.final .draft}\nSECRET\n:::",
+        "::: {.draft} SECRET :::",
+        "::: {.draft} :::\nSECRET\n:::",
+        ":::: {.draft}\nSECRET\n\n::: {.note}\nSECRET\n:::\n\nSECRET\n::::",
+        '::: {.include .draft path="part.md"}\n:::',
+        "## SECRET {#id .draft}",
+    ],
+)
+def test_draft_content_is_left_out(tmp_path, block):
+    (tmp_path / "part.md").write_text("SECRET\n", encoding="utf-8")
+    assert _render(tmp_path, f"Before.\n\n{block}\n\nAfter.\n") == "Before.\n\nAfter."
+    inside = _render(tmp_path, f":::: {{.sidebar}}\nBefore.\n\n{block}\n\nAfter.\n::::\n")
+    assert "Before.\n\nAfter." in inside
+    assert "SECRET" not in inside
+
+
+def test_draft_content_in_an_included_file_is_left_out(tmp_path):
+    (tmp_path / "part.md").write_text("Kept.\n\n::: {.draft}\nSECRET\n:::\n", encoding="utf-8")
+    assert _render(tmp_path, '::: {.include path="part.md"}\n:::\n\nAfter.\n') == "Kept.\n\nAfter."
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("::: {.final}\nKept.\n:::", "Kept."),
+        ("```\n::: {.draft}\nAn example.\n:::\n## Notes {.draft}\n```", None),
+        ("```\n::: {.draft}\n```\n\nAfter.", None),
+        ("One.\n\n:::\n\nAfter a stray closer.", None),
+    ],
+)
+def test_what_is_not_draft_content_is_kept(tmp_path, source, expected):
+    assert _render(tmp_path, source) == (expected or source)
+
+
+def test_a_code_fence_that_never_closes_hides_no_draft_block(tmp_path):
+    # Pandoc reads such a fence as text and the block after it as a div; CommonMark would call it all code.
+    assert _render(tmp_path, "```\ncode\n\n::: {.draft}\nSECRET\n:::\n\nAfter.") == "```\ncode\n\nAfter."
+    assert _render(tmp_path, "```\ncode\n\nKept[ SECRET]{.draft}.") == "```\ncode\n\nKept."
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("::: {.draft} :::\n\nAfter.", "After."),
+        ("::: {.draft} :::\n\nAfter.\n\n::: {.draft} :::\nSECRET\n:::", "After."),
+        ("::: {.draft} :::\n\n::: {.final}\nOne.\n:::\n\n::: {.final} Two. :::", "One.\n\nTwo."),
+    ],
+)
+def test_a_fence_with_colons_at_both_ends_is_empty_when_nothing_closes_it(tmp_path, source, expected):
+    assert _render(tmp_path, source) == expected
+
+
+def test_an_identifier_that_ends_in_draft_is_not_a_class(tmp_path):
+    assert "Kept." in _render(tmp_path, "::: {#notes.draft .note}\nKept.\n:::")
+
+
+def test_fences_of_more_than_three_colons_nest(tmp_path):
+    rendered = _render(tmp_path, ":::: {.sidebar}\nOne.\n\n::: {.note}\nTwo.\n:::\n\nThree.\n::::\n\nFour.")
+    assert re.sub(r"<div.*>", "<div>", rendered) == (
+        "<div>\n<div>\n\nOne.\n\n<div>\n<div>\n\nTwo.\n\n</div>\n\nThree.\n\n</div>\n\nFour."
+    )
+
+
+def test_an_unclosed_draft_block_is_reported(tmp_path, capsys):
+    assert _render(tmp_path, "Before.\n\n::: {.draft}\nSECRET\n\nAfter.") == "Before."
+    assert "no closing ':::'" in capsys.readouterr().err
