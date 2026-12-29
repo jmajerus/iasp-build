@@ -275,6 +275,36 @@ def test_notice_false_disables(tmp_path):
     assert _render_notice(tmp_path, RIGHTS + "titlepage-notice: false\ntitlepage-rights: true\n", "latex") == ""
 
 
+@requires_pandoc
+@pytest.mark.parametrize("target", ["latex", "epub"])
+def test_notice_expands_metadata_placeholders(tmp_path, target):
+    metadata = (
+        "build-number: 42\nedition: Second *revised*\nempty: ''\n"
+        "titlepage-notice: |\n"
+        "  Build {{meta:build-number}}, **{{meta:edition}}** edition.\n\n"
+        "  Kept: {{meta:missing}} {{meta:empty}}\n"
+    )
+    text = _render_notice(tmp_path, metadata, target)
+    assert "Build 42," in text
+    assert "Second revised" in text  # plain text, as in the body
+    assert "meta:build-number" not in text
+    assert "meta:missing" in text and "meta:empty" in text
+
+
+@requires_pandoc
+def test_placeholders_expand_alike_in_body_and_notice(tmp_path):
+    line = "Build {{meta:build-number}} of {{meta:x.y_z}}; {{meta:missing}}."
+    metadata = f'build-number: 42\nx.y_z: A & B\ntitlepage-notice: "{line}"\n'
+    notice = _render_notice(tmp_path, metadata, "epub")
+    result = _pandoc(
+        ["--to=html5", "--wrap=none", "--metadata-file", str(tmp_path / "meta.yaml"), "--lua-filter", str(SEMANTICS_FILTER)],
+        line,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"<p>{notice}</p>"
+    assert notice == "Build 42 of A &amp; B; {{meta:missing}}."
+
+
 def test_latex_header_appends_notice_to_title_block():
     from iasp_tooling import build_book
 
@@ -311,7 +341,8 @@ def _write_project(root: Path) -> None:
     (root / "iasp-config.yaml").write_text("toc:\n  enabled: false\n", encoding="utf-8")
     (root / "metadata.yaml").write_text('title: "Main"\nlang: en-US\n' + RIGHTS, encoding="utf-8")
     (root / "annexes" / "annex1" / "annex1-metadata.yaml").write_text(
-        'title: "Annex One"\nlang: en-US\nbibliography: []\n' + RIGHTS + NOTICE, encoding="utf-8"
+        'title: "Annex One"\nlang: en-US\nbibliography: []\n' + RIGHTS + NOTICE + "\n  Build {{meta:build-number}}.\n",
+        encoding="utf-8",
     )
     (root / "build-profiles.json").write_text(
         json.dumps(
@@ -377,6 +408,8 @@ def test_epub_builds_for_main_book_and_annex(tmp_path):
     title_page, body = _epub_text(root / "build" / "annexes" / "annex1.epub")
     assert '<div class="titlepage-notice">' in title_page
     assert 'href="https://creativecommons.org/licenses/by-nc/4.0/"' in title_page
+    number = json.loads((root / "build" / "build-metadata.json").read_text(encoding="utf-8"))["build-number"]
+    assert f"<p>Build {number}.</p>" in title_page
     assert "LICENSE-MARKER" in body
 
 
