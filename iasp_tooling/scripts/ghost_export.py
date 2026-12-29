@@ -24,6 +24,7 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Union
@@ -266,14 +267,25 @@ def parse_lines(lines: list[str]) -> list[Node]:
     return nodes
 
 
-_HEADING_ATTRIBUTES_RE = re.compile(r"^\s{0,3}#{1,6}\s.*(\{[^{}]*\})\s*$")
+_HEADING_WITH_BRACES_RE = re.compile(r"^\s{0,3}#{1,6}\s.*\}\s*$")
+
+
+def _is_draft_heading(line: str) -> bool:
+    """Whether a line is a `.draft` heading, or one whose whole text is a `.draft` span."""
+    if not _HEADING_WITH_BRACES_RE.match(line):
+        return False
+    # In `## My [word]{.draft}` the braces belong to the span, not the heading.
+    text = _rewrite_prose_spans(line, lambda inner, _id, classes, _attrs: "" if _is_draft(classes) else f"[{inner}]")
+    if re.fullmatch(r"\s*#+\s*", text):
+        return True
+    attributes = re.search(r"(\{[^{}]*\})\s*$", text)
+    return attributes is not None and "draft" in (_parse_fence_header(f"::: {attributes.group(1)}")[0] or [])
 
 
 def _in_final_build(node: Node) -> bool:
     """Whether a block or heading is published: Ghost gets the final build, which leaves out `.draft`."""
     if isinstance(node, TextLine):
-        heading = None if node.is_code else _HEADING_ATTRIBUTES_RE.match(node.text)
-        return not heading or "draft" not in (_parse_fence_header(f"::: {heading.group(1)}")[0] or [])
+        return node.is_code or not _is_draft_heading(node.text)
     if "draft" not in node.classes:
         return True
     if not node.closed:
@@ -497,9 +509,13 @@ def _escape_attribute(value: str) -> str:
     return value.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
 
 
+def _is_draft(classes: list[str]) -> bool:
+    return any(c.lower() == "draft" for c in classes)
+
+
 def _render_span(inner: str, identifier: str, classes: list[str], attrs: dict[str, str]) -> str:
     # Ghost gets the final build, which leaves out `.draft` text.
-    if any(c.lower() == "draft" for c in classes):
+    if _is_draft(classes):
         return ""
     kept = [c for c in classes if c.lower() != "final"]
     html_attrs = []
@@ -511,7 +527,9 @@ def _render_span(inner: str, identifier: str, classes: list[str], attrs: dict[st
     return f"<span {' '.join(html_attrs)}>{inner}</span>" if html_attrs else inner
 
 
-def _rewrite_prose_spans(text: str) -> str:
+def _rewrite_prose_spans(
+    text: str, render: Callable[[str, str, list[str], dict[str, str]], str] = _render_span
+) -> str:
     out: list[str] = []
     # Where each open `[` sits in `out`, and whether it can open a span.
     open_brackets: list[tuple[int, bool]] = []
@@ -541,7 +559,7 @@ def _rewrite_prose_spans(text: str) -> str:
                 identifier, classes, attrs, i = parsed
                 inner = "".join(out[at + 1 :])
                 del out[at:]
-                out.append(_render_span(inner, identifier, classes, attrs))
+                out.append(render(inner, identifier, classes, attrs))
                 continue
         out.append(ch)
         i += 1

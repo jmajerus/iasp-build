@@ -425,6 +425,21 @@ def test_draft_content_is_left_out(tmp_path, block):
     assert "SECRET" not in inside
 
 
+@pytest.mark.parametrize(
+    ("heading", "expected"),
+    [
+        ("## Why it matters[ SECRET]{.draft}", "## Why it matters"),
+        ("## Why [it matters]{by=x}[ SECRET]{.draft}", "## Why it matters"),
+        ("## Why [it [matters]{by=y}]{by=x}", "## Why it matters"),
+        ("## SECRET [too]{by=x} {.draft}", ""),
+        ("## SECRET [sic] {.draft}", ""),
+        ("## [SECRET]{.draft}", ""),
+    ],
+)
+def test_a_draft_span_at_the_end_of_a_heading_hides_only_itself(tmp_path, heading, expected):
+    assert _render(tmp_path, f"Before.\n\n{heading}\n\nAfter.") == "\n\n".join(filter(None, ["Before.", expected, "After."]))
+
+
 def test_draft_content_in_an_included_file_is_left_out(tmp_path):
     (tmp_path / "part.md").write_text("Kept.\n\n::: {.draft}\nSECRET\n:::\n", encoding="utf-8")
     assert _render(tmp_path, '::: {.include path="part.md"}\n:::\n\nAfter.\n') == "Kept.\n\nAfter."
