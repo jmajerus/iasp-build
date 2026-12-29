@@ -6,11 +6,13 @@ import json
 from pathlib import Path
 import sys
 
+import pytest
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from iasp_tooling.scripts.ghost_export import GhostExporter
+from iasp_tooling.scripts.ghost_export import GhostExporter, rewrite_bracketed_spans
 
 
 def test_export_expands_includes_and_renders_epigraph_as_blockquote(tmp_path):
@@ -305,3 +307,52 @@ Reference body.
 
     assert "DISCLOSURE" in rendered
     assert "AI DISCLOSURE" not in rendered
+
+
+def test_export_rewrites_bracketed_spans(tmp_path):
+    article = tmp_path / "article.md"
+    article.write_text(
+        'A [marked sentence.]{voice="said" by="John Majerus"} The rest.\n\n'
+        "::: {.note .insight}\nA [term]{#t .key}.\n:::\n",
+        encoding="utf-8",
+    )
+
+    rendered = GhostExporter(tmp_path)._render_document(article)
+
+    assert "A marked sentence. The rest." in rendered
+    assert 'A <span id="t" class="key">term</span>.' in rendered
+    assert "voice=" not in rendered
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("[a [b]{.x} c]{.y}", '<span class="y">a <span class="x">b</span> c</span>'),
+        ("[one\ntwo]{.x} three", '<span class="x">one\ntwo</span> three'),
+        ("[see [@k, p. 3]]{.x}", '<span class="x">see [@k, p. 3]</span>'),
+        ("""[mot]{lang=fr title='a "b"'}""", '<span title="a &quot;b&quot;" lang="fr">mot</span>'),
+        ("- item\n\n    more [text]{by=x}", "- item\n\n    more text"),
+        ("Kept[ draft]{.draft}[ final]{.final}.", "Kept final."),
+    ],
+)
+def test_bracketed_spans_read_as_pandoc_reads_them(source, expected):
+    assert rewrite_bracketed_spans(source) == expected
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "`[a]{.x}` and ``[b]` {.x}``",
+        "```\n[a]{.x}\n```",
+        "Text.\n\n    [a]{.x}",
+        r"$\sqrt[3]{.x}$ and \sqrt[3]{.x}",
+        r"\[a\]{.x}",
+        "[a]{b} and [a]{.5} and [a] {.x}",
+        "[^1]{.x}",
+        "[a](http://x.example)",
+        "<!-- [a]{.x} -->",
+        "Trailing newline\n",
+    ],
+)
+def test_text_that_is_not_a_span_is_left_alone(source):
+    assert rewrite_bracketed_spans(source) == source
