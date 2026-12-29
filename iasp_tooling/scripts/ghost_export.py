@@ -283,6 +283,17 @@ _CONTAINER_RE = re.compile(r"^\s*(?:[-*+]|\(?(?:\d+|[A-Za-z]|#)[.)]|\[\^[^\]\s]+
 
 _QUOTE_PREFIX_RE = re.compile(r"^(?:\s{0,3}>[ \t]?)+")
 
+# A list item or footnote as Pandoc tells one from wrapped text, inside a list or footnote: "A. Smith" is not one.
+_ROMAN = r"(?=[ivxlcdm])m*(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
+_ITEM = (
+    rf"(?:[-*+]|\(?(?:[0-9]+|#|@[A-Za-z0-9_-]*|[abe-hjkn-uwyz]|{_ROMAN})[.)]|\(?[A-Z]\)|[A-Z]\.(?=\s\s)|\[\^[^\]\s]+\]:)(?:\s+|$)"
+)
+_ITEM_RE = re.compile(rf"^\s*{_ITEM}")
+_HEADING_RE = re.compile(rf"^(?:\s*(?:{_ITEM})+)?#+\s")
+_LONE_TAG_RE = re.compile(r"^\s*</?[A-Za-z][^<>]*>\s*$")
+# After a one-line paragraph: the underline that makes it a heading, or the definition that makes it a term.
+_AFTER_ONE_LINE_RE = re.compile(r"^\s*(?:=+|-+)\s*$|^\s{0,3}[:~]\s")
+
 # Raw TeX commands, backslash escapes, HTML tags and comments, and math, none of which hold spans.
 _INLINE_ATOM_RE = re.compile(
     r"""\\[A-Za-z]+\*?(?:\[[^\]\n]*\]|\{[^{}\n]*\})*"""
@@ -303,11 +314,14 @@ _SPAN_HTML_ATTRIBUTES = ("title", "lang", "dir", "style")
 
 
 def _prose_chunks(lines: list[str]) -> list[tuple[bool, list[str]]]:
-    """Split lines into (is_prose, lines) runs; code, raw blocks and blank lines are not prose."""
+    """Split lines into (is_prose, lines) blocks; code, raw blocks and blank lines are not prose.
+
+    A prose block ends where Pandoc starts a new one, with or without a blank line, since inline markup ends there.
+    """
     chunks: list[tuple[bool, list[str]]] = []
 
-    def add(prose: bool, line: str) -> None:
-        if chunks and chunks[-1][0] == prose:
+    def add(prose: bool, line: str, starts_block: bool = False) -> None:
+        if chunks and chunks[-1][0] == prose and not (prose and starts_block):
             chunks[-1][1].append(line)
         else:
             chunks.append((prose, [line]))
@@ -315,6 +329,8 @@ def _prose_chunks(lines: list[str]) -> list[tuple[bool, list[str]]]:
     # By block-quote depth: whether indented lines continue a list item or footnote there.
     in_container: dict[int, bool] = {}
     previous_blank = True
+    # The current block: its quote depth, whether a list item can end it, and whether its one line is all of it.
+    block_depth, block_in_container, block_complete = 0, False, False
     code_fence: str | None = None
     closing_text: str | None = None
     for line in lines:
@@ -363,7 +379,19 @@ def _prose_chunks(lines: list[str]) -> list[tuple[bool, list[str]]]:
             and not in_container.get(depth, False)
             and (after_blank or (bool(chunks) and not chunks[-1][0]))
         )
-        add(not (indented_code or raw), line)
+        starts_block = (
+            not chunks
+            or not chunks[-1][0]
+            or block_complete
+            or (block_in_container and block_depth == depth and _ITEM_RE.match(content) is not None)
+            or (len(chunks[-1][1]) == 1 and _AFTER_ONE_LINE_RE.match(content) is not None)
+        )
+        block_complete = False
+        if starts_block:
+            block_depth, block_in_container = depth, in_container.get(depth, False)
+            heading = _HEADING_RE.match(content.lstrip() if block_in_container else content)
+            block_complete = bool(heading or _LONE_TAG_RE.match(content))
+        add(not (indented_code or raw), line, starts_block)
     return chunks
 
 

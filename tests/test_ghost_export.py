@@ -357,6 +357,11 @@ def test_batch_articles_build_rewrites_bracketed_spans(tmp_path, monkeypatch):
         ('[a]{lang="" title="" by=""}', '<span title="" lang="">a</span>'),
         ("<div>\n[a]{by=x}\n</div>", "<div>\na\n</div>"),
         ("> - item\n>\n>     more [b]{by=x}", "> - item\n>\n>     more b"),
+        ("- a ` b\n- [c]{by=x} ` d", "- a ` b\n- c ` d"),
+        # In a paragraph, Pandoc reads these as wrapped text.
+        ("Text [one\n- two]{by=x}", "Text one\n- two"),
+        ("Text [one\n# two]{by=x}", "Text one\n# two"),
+        ("- by [J.\nA. Smith]{by=x}", "- by J.\nA. Smith"),
     ],
 )
 def test_bracketed_spans_read_as_pandoc_reads_them(source, expected):
@@ -372,6 +377,12 @@ def test_bracketed_spans_read_as_pandoc_reads_them(source, expected):
         ">     [a]{.x}",
         "> Text.\n>\n>     [a]{.x}",
         "> [a\n>\n> b]{.x}",
+        "- [one\n- two]{.x}",
+        "- [one\n  1. two]{.x}",
+        "## [one\ntwo]{.x}",
+        "[one\n---\ntwo]{.x}",
+        "> - [one\n> - two]{.x}",
+        "[^1]: [one\n[^2]: two]{.x}",
         r"$\sqrt[3]{.x}$ and \sqrt[3]{.x}",
         r"\[a\]{.x}",
         "[a]{b} and [a]{.5} and [a] {.x}",
