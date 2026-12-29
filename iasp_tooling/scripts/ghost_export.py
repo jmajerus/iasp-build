@@ -281,6 +281,8 @@ _RAW_BLOCK_RE = re.compile(r"^\s{0,3}<(pre|script|style|textarea)(?:\s|>|$)", re
 # A list item or footnote definition: indented lines after it continue it, and are not code.
 _CONTAINER_RE = re.compile(r"^\s*(?:[-*+]|\(?(?:\d+|[A-Za-z]|#)[.)]|\[\^[^\]\s]+\]:)\s")
 
+_QUOTE_PREFIX_RE = re.compile(r"^(?:\s{0,3}>[ \t]?)+")
+
 # Raw TeX commands, backslash escapes, HTML tags and comments, and math, none of which hold spans.
 _INLINE_ATOM_RE = re.compile(
     r"""\\[A-Za-z]+\*?(?:\[[^\]\n]*\]|\{[^{}\n]*\})*"""
@@ -310,19 +312,21 @@ def _prose_chunks(lines: list[str]) -> list[tuple[bool, list[str]]]:
         else:
             chunks.append((prose, [line]))
 
-    in_container = False
+    # By block-quote depth: whether indented lines continue a list item or footnote there.
+    in_container: dict[int, bool] = {}
+    previous_blank = True
     code_fence: str | None = None
     closing_text: str | None = None
-    previous = ""
     for line in lines:
-        before, previous = previous, line
         if code_fence is not None:
+            previous_blank = False
             add(False, line)
             m = _CODE_FENCE_END_RE.match(line)
             if m and m.group(1)[0] == code_fence[0] and len(m.group(1)) >= len(code_fence):
                 code_fence = None
             continue
         if closing_text is not None:
+            previous_blank = False
             add(False, line)
             if closing_text in line.lower():
                 closing_text = None
@@ -331,25 +335,32 @@ def _prose_chunks(lines: list[str]) -> list[tuple[bool, list[str]]]:
         raw = _RAW_BLOCK_RE.match(line)
         if fence:
             code_fence = fence.group(1)
+            previous_blank = False
             add(False, line)
             continue
         if raw or line.lstrip().startswith("<!--"):
             closer = f"</{raw.group(1).lower()}>" if raw else "-->"
             if closer not in line.lower():
                 closing_text = closer
+                previous_blank = False
                 add(False, line)
                 continue
-        if not line.strip():
+        quote = _QUOTE_PREFIX_RE.match(line)
+        content = line[quote.end() :] if quote else line
+        depth = quote.group().count(">") if quote else 0
+        if not content.strip():
             add(False, line)
+            previous_blank = True
             continue
-        after_blank = not before.strip()
-        if _CONTAINER_RE.match(line):
-            in_container = True
-        elif after_blank and not re.match(r" {2,}|\t", line):
-            in_container = False
+        after_blank, previous_blank = previous_blank, False
+        in_container = {d: value for d, value in in_container.items() if d <= depth}
+        if _CONTAINER_RE.match(content):
+            in_container[depth] = True
+        elif after_blank and not re.match(r" {2,}|\t", content):
+            in_container[depth] = False
         indented_code = (
-            re.match(r" {4}|\t", line) is not None
-            and not in_container
+            re.match(r" {4}|\t", content) is not None
+            and not in_container.get(depth, False)
             and (after_blank or (bool(chunks) and not chunks[-1][0]))
         )
         add(not (indented_code or raw), line)
@@ -399,7 +410,7 @@ def _render_span(inner: str, identifier: str, classes: list[str], attrs: dict[st
         html_attrs.append(f'id="{_escape_attribute(identifier)}"')
     if kept:
         html_attrs.append(f'class="{_escape_attribute(" ".join(kept))}"')
-    html_attrs.extend(f'{key}="{_escape_attribute(attrs[key])}"' for key in _SPAN_HTML_ATTRIBUTES if attrs.get(key))
+    html_attrs.extend(f'{key}="{_escape_attribute(attrs[key])}"' for key in _SPAN_HTML_ATTRIBUTES if key in attrs)
     return f"<span {' '.join(html_attrs)}>{inner}</span>" if html_attrs else inner
 
 
@@ -466,7 +477,7 @@ class GhostExporter:
         print(f"Ghost export written to: {output_path}", file=sys.stderr)
 
     def _render_document(self, path: Path) -> str:
-        body = rewrite_bracketed_spans(self._process_file(path))
+        body = self._process_file(path)
         metadata = self._load_ai_metadata(path)
         return self._inject_ai_disclosures(body, metadata)
 
@@ -478,7 +489,7 @@ class GhostExporter:
         text = path.read_text(encoding="utf-8")
         lines = _normalize_fences(text.splitlines())
         nodes, _ = parse_lines(lines)
-        return self._render_mixed(nodes, path.parent)
+        return rewrite_bracketed_spans(self._render_mixed(nodes, path.parent))
 
     def _load_ai_metadata(self, path: Path) -> dict[str, object]:
         sidecar = path.with_suffix(".ai.json")

@@ -12,6 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from iasp_tooling import build_book
 from iasp_tooling.scripts.ghost_export import GhostExporter, rewrite_bracketed_spans
 
 
@@ -324,6 +325,26 @@ def test_export_rewrites_bracketed_spans(tmp_path):
     assert "voice=" not in rendered
 
 
+def test_batch_articles_build_rewrites_bracketed_spans(tmp_path, monkeypatch):
+    articles = tmp_path / "articles"
+    articles.mkdir()
+    source = articles / "essay.md"
+    source.write_text("A [marked sentence.]{by=x} The rest.[ Not yet.]{.draft}\n", encoding="utf-8")
+    ghost_dir = tmp_path / "ghost"
+    monkeypatch.setattr(build_book, "ROOT", tmp_path)
+    monkeypatch.setattr(build_book, "ARTICLES_DIR", articles)
+    monkeypatch.setattr(build_book, "ARTICLE_OUTPUT_DIR", tmp_path / "pdf")
+    monkeypatch.setattr(build_book, "GHOST_OUTPUT_DIR", ghost_dir)
+    monkeypatch.setattr(build_book, "ensure_build_dir", lambda: None)
+    monkeypatch.setattr(build_book, "list_flat_article_sources", lambda: [source])
+    monkeypatch.setattr(build_book, "flat_article_output_path", lambda _: tmp_path / "pdf" / "essay.pdf")
+    monkeypatch.setattr(build_book, "build_article_pdf", lambda *args, **kwargs: None)
+
+    build_book.build_all_articles()
+
+    assert (ghost_dir / "essay-ghost.md").read_text(encoding="utf-8").strip() == "A marked sentence. The rest."
+
+
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
@@ -332,7 +353,10 @@ def test_export_rewrites_bracketed_spans(tmp_path):
         ("[see [@k, p. 3]]{.x}", '<span class="x">see [@k, p. 3]</span>'),
         ("""[mot]{lang=fr title='a "b"'}""", '<span title="a &quot;b&quot;" lang="fr">mot</span>'),
         ("- item\n\n    more [text]{by=x}", "- item\n\n    more text"),
-        ("Kept[ draft]{.draft}[ final]{.final}.", "Kept final."),
+        ("Kept[ draft]{.draft}[ final]{.final}[ both]{.final .draft}.", "Kept final."),
+        ('[a]{lang="" title="" by=""}', '<span title="" lang="">a</span>'),
+        ("<div>\n[a]{by=x}\n</div>", "<div>\na\n</div>"),
+        ("> - item\n>\n>     more [b]{by=x}", "> - item\n>\n>     more b"),
     ],
 )
 def test_bracketed_spans_read_as_pandoc_reads_them(source, expected):
@@ -345,6 +369,9 @@ def test_bracketed_spans_read_as_pandoc_reads_them(source, expected):
         "`[a]{.x}` and ``[b]` {.x}``",
         "```\n[a]{.x}\n```",
         "Text.\n\n    [a]{.x}",
+        ">     [a]{.x}",
+        "> Text.\n>\n>     [a]{.x}",
+        "> [a\n>\n> b]{.x}",
         r"$\sqrt[3]{.x}$ and \sqrt[3]{.x}",
         r"\[a\]{.x}",
         "[a]{b} and [a]{.5} and [a] {.x}",
