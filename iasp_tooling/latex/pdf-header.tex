@@ -336,7 +336,40 @@
 \newif\ifiaspParthasvalue
 \iaspParthasvaluefalse
 
+% A page's head is typeset when the page is full. By then LaTeX may already
+% have read commands that belong to the next page, so a head that changes
+% immediately can land on the wrong page. These flags hold what applies to the
+% page being filled. They are updated when a page is shipped out and when a
+% chapter or part starts on a new page.
+\newif\ifiaspHeadOverrideActive % between \iaspSetRunningHeadNow and \iaspClearRunningHead
+\newif\ifiaspHeadOverridePage   % the page being filled has that label
+\newif\ifiaspAppendixHeads      % the page being filled is in the appendices
+\newcommand{\iaspHeadOverrideText}{}
+
+\newcommand{\iaspSyncPageHeads}{%%
+  \ifiaspHeadOverrideActive
+    \global\iaspHeadOverridePagetrue
+  \else
+    \global\iaspHeadOverridePagefalse
+  \fi
+  \ifiaspinappendixmode
+    \global\iaspAppendixHeadstrue
+  \else
+    \global\iaspAppendixHeadsfalse
+  \fi
+}
+\ifdefined\AddToHook
+  \AddToHook{shipout/after}{\iaspSyncPageHeads}
+\fi
+
+\newcommand{\iaspEndHeadOverride}{%%
+  \global\iaspHeadOverrideActivefalse
+  \iaspSyncPageHeads
+}
+
 \newcommand{\iaspSetPartHeader}[1]{%%
+  \iaspEndHeadOverride
+  \iaspNextPartHeaderPendingfalse%%
   \gdef\iaspPartHeaderText{#1}%%
   \iaspParthasvaluetrue%%
 }
@@ -379,7 +412,12 @@
     \leftmark%%
   }{%%
     \ifiaspChapterMarkSeen
-      \iaspLastChapterMark%%
+      \ifx\iaspLastChapterMark\empty
+        % After a labelled block: fall back to the part.
+        \ifiaspParthasvalue\iaspPartHeaderText\fi
+      \else
+        \iaspLastChapterMark
+      \fi%%
     \else
       \leftmark%%
     \fi
@@ -387,10 +425,12 @@
 }
 
 \newcommand{\iaspRunningHeadText}{%%
-  \ifiaspinappendixmode
-    \ifnum\AppendixRunningHeadersEnabled=1 \iaspRunningHeadFormat{\iaspAppendixRunningHeadSource}\fi%%
+  \ifiaspAppendixHeads
+    \ifnum\AppendixRunningHeadersEnabled=1 \iaspRunningHeadFormat{%%
+      \ifiaspHeadOverridePage\iaspHeadOverrideText\else\iaspAppendixRunningHeadSource\fi}\fi%%
   \else
-    \ifnum\BodyRunningHeadersEnabled=1 \iaspRunningHeadFormat{\iaspRunningHeadSource}\fi%%
+    \ifnum\BodyRunningHeadersEnabled=1 \iaspRunningHeadFormat{%%
+      \ifiaspHeadOverridePage\iaspHeadOverrideText\else\iaspRunningHeadSource\fi}\fi%%
   \fi
 }
 
@@ -451,20 +491,24 @@
   \iaspChapterMarkOverridePendingtrue%%
 }
 
+% Label the current page and those after it, until \iaspClearRunningHead or the
+% next chapter or part.
 \newcommand{\iaspSetRunningHeadNow}[1]{%%
-  \iaspSetPartHeader{#1}%%
-  \gdef\iaspLastChapterMark{\unexpanded{#1}}%%
-  \markboth{\unexpanded{#1}}{}%%
-  \iaspChapterMarkSeentrue%%
+  \gdef\iaspHeadOverrideText{#1}%%
+  \global\iaspHeadOverrideActivetrue
+  \global\iaspHeadOverridePagetrue
 }
 
+% End the label. The page being filled keeps it; the next one doesn't.
 \newcommand{\iaspClearRunningHead}{%%
+  \global\iaspHeadOverrideActivefalse
   \gdef\iaspLastChapterMark{}%%
   \markboth{}{}%%
 }
 
 % Use chapter titles for \leftmark (no section marks in header)
 \renewcommand{\chaptermark}[1]{%%
+  \iaspEndHeadOverride%% a chapter starts on a new page
   \iaspApplyNextPartHeader%% ensure deferred part headers activate after the prior page flushes
   \ifiaspChapterMarkOverridePending%%
     \gdef\iaspLastChapterMark{\unexpanded{\iaspChapterMarkOverrideText}}%%

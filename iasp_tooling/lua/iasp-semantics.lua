@@ -268,6 +268,18 @@ local function wrap_in_env(div, env_name)
     table.insert(blocks, b)
   end
   table.insert(blocks, pandoc.RawBlock("latex", "\\end{" .. env_name .. "}\n"))
+
+  -- The div itself is dropped here. Keep its running head on a plain div, for
+  -- running_headers.lua, which runs after this filter.
+  local label = div.attributes["data-running-head"]
+  if label and label:match("%S") then
+    return {
+      pandoc.Div(blocks, pandoc.Attr("", {}, {
+        ["data-running-head"] = label,
+        ["data-running-head-persist"] = div.attributes["data-running-head-persist"],
+      })),
+    }
+  end
   return blocks
 end
 
@@ -1571,7 +1583,7 @@ local function handle_div(div)
     if not appendix_started then
       appendix_started = true
       table.insert(out, pandoc.RawBlock("latex", "\\appendix"))
-      table.insert(out, pandoc.RawBlock("latex", "\\iaspSetPartHeader{Appendices}"))
+      table.insert(out, pandoc.RawBlock("latex", "\\iaspSetNextPartHeader{Appendices}"))
     end
     table.insert(out, div)
     return apply_pagebreak_wrappers(out, wants_pre_pagebreak, wants_post_pagebreak, format_hint)
@@ -1729,7 +1741,7 @@ local function handle_header(h)
     if not appendix_started then
       appendix_started = true
       table.insert(out, pandoc.RawBlock("latex", "\\appendix"))
-      table.insert(out, pandoc.RawBlock("latex", "\\iaspSetPartHeader{Appendices}"))
+      table.insert(out, pandoc.RawBlock("latex", "\\iaspSetNextPartHeader{Appendices}"))
     end
     table.insert(out, h)
     return out

@@ -109,6 +109,17 @@ layout:
     appendices: true  # Appendix sequence
 ```
 
+To give one block its own head, set `data-running-head` on it. The generated table of contents uses this for its `running_header_label`:
+
+```markdown
+::: {.frontmatter .toc data-running-head="Table of Contents"}
+# TABLE OF CONTENTS
+...
+:::
+```
+
+The label starts on the page being filled and stays through the page where the block ends. The pages after it go back to the usual head: the part or the chapter, depending on `scope` and `appendix_scope`. In the appendix sequence, that is the part until the next chapter starts. Add `data-running-head-persist="true"` to keep the label until the next chapter or part.
+
 The reference section that citeproc generates (titled by `reference-section-title`) gets its own running head, using that title. Because citeproc builds the section only after the other Lua filters have run, `references_running_head.lua` is added right after `--citeproc` to set it.
 
 ---
