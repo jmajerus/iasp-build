@@ -22,8 +22,17 @@
 --   A bare `ai-disclosure: <Markdown>` is a statement with placement none.
 --   Without a statement, `iasp-ai-credit-line` (the provenance credit line,
 --   passed by the builder) is rendered at the configured placement.
+--
+-- {{meta:key}} placeholders are expanded as they are in body text.
 
 local utils = pandoc.utils
+local path = pandoc.path
+
+local script_dir = (PANDOC_SCRIPT_FILE and path.directory(PANDOC_SCRIPT_FILE)) or "."
+package.path = package.path .. ";" .. script_dir .. "/?.lua;" .. script_dir .. "/?/init.lua"
+
+local metadata = require("iasp.metadata")
+local placeholders = require("iasp.placeholders")
 
 local function trim(value)
   return (tostring(value):gsub("^%s+", ""):gsub("%s+$", ""))
@@ -141,10 +150,17 @@ local function render_ai_disclosure(meta)
   return to_blocks(statement)
 end
 
+-- The document that prints as the fragment; no blocks means "none".
+local function fragment(blocks, meta)
+  metadata.capture_document_meta(meta)
+  local wrapper = pandoc.walk_block(pandoc.Div(blocks or {}), { Str = placeholders.expand })
+  return pandoc.Pandoc(wrapper.content, meta)
+end
+
 function Pandoc(doc)
   local source = trim(utils.stringify(doc.meta["iasp-fragment-source"] or "")):lower()
   if source == "ai-disclosure" then
-    return pandoc.Pandoc(render_ai_disclosure(doc.meta) or {}, doc.meta)
+    return fragment(render_ai_disclosure(doc.meta), doc.meta)
   end
 
   local value, from_rights = resolve(doc.meta)
@@ -153,5 +169,5 @@ function Pandoc(doc)
   if value ~= nil and not (from_rights and target == "epub") then
     blocks = to_blocks(value)
   end
-  return pandoc.Pandoc(blocks or {}, doc.meta)
+  return fragment(blocks, doc.meta)
 end

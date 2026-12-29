@@ -266,6 +266,8 @@ titlepage-notice: |
 
 The value is Markdown. Links are live in both PDF and EPUB, and several paragraphs are allowed.
 
+`{{meta:key}}` placeholders work here as they do in body text. For example, `Version {{meta:version-with-build}}` prints `Version 0.4.122 (build 2190)`. The build counter and the version in `version-with-build` come from the project, not the profile, so a standalone annex shows the main book's version with its own build number. See [Build Metadata](#build-metadata) for the available keys.
+
 | Value | Effect |
 |-------|--------|
 | *(key absent)* | No change |
@@ -294,7 +296,7 @@ ai-disclosure:
 
 | Field | Meaning |
 |-------|---------|
-| `statement` | Markdown prose, printed exactly as written. Formatting and links are kept. |
+| `statement` | Markdown prose, printed exactly as written, except that `{{meta:key}}` placeholders are filled in. Formatting and links are kept. |
 | `placement` | `copyright`: available for inclusion (see below). `titlepage`: printed on the generated title page. `none` (default): not printed. |
 
 A bare `ai-disclosure: "…"` string is accepted as a statement with placement `none`.
@@ -569,7 +571,7 @@ python3 iasp_tooling/scripts/optimize_pdf.py build/articles/*.pdf
 | `profile_visibility.lua` | Drops `.profile-only` / `.standalone-only` content hidden for the active profile (runs first) |
 | `iasp-semantics.lua` | Semantic processing, includes, visibility |
 | `iasp-toc.lua` | Lightweight TOC parsing (profile-aware) |
-| `titlepage_notice.lua` | Renders `titlepage-notice` for the PDF and EPUB title pages (run by the builder in a separate pandoc call) |
+| `titlepage_notice.lua` | Renders `titlepage-notice` and `ai-disclosure` for the PDF and EPUB title pages (run by the builder in a separate pandoc call) |
 
 ---
 

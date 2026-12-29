@@ -238,6 +238,27 @@ def test_copyright_and_titlepage_placements_end_to_end(tmp_path):
 
 
 @requires_pandoc
+def test_placeholders_expand_in_both_placements(tmp_path):
+    """The two placements take different routes: a fragment, and an included page."""
+
+    disclosure = 'ai-disclosure:\n  statement: "Build {{meta:build-number}}, {{meta:missing}}."\n  placement: %s\n'
+    root = tmp_path / "project"
+    _write_project(root, main_disclosure=disclosure % "copyright", annex_disclosure=disclosure % "titlepage")
+
+    def expected() -> str:
+        metadata = json.loads((root / "build" / "build-metadata.json").read_text(encoding="utf-8"))
+        return f"Build {metadata['build-number']}, {{{{meta:missing}}}}."
+
+    _build(root, "default")
+    _title, body = _epub(root / "build" / "manuscript.epub")
+    assert expected() in body
+
+    _build(root, "annex1")
+    title, _body = _epub(root / "build" / "annexes" / "annex1.epub")
+    assert expected() in title
+
+
+@requires_pandoc
 def test_absent_key_changes_nothing(tmp_path):
     root = tmp_path / "project"
     _write_project(root, main_disclosure=None, annex_disclosure=None)

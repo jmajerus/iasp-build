@@ -22,6 +22,7 @@ local include = require("iasp.include")
 local table_appearance = require("iasp.table_appearance")
 local latex_helpers = require("iasp.latex")
 local profile_visibility = require("iasp.profile")
+local placeholders = require("iasp.placeholders")
 
 local meta_value = meta.meta_value
 local truthy_string = meta.truthy_string
@@ -385,30 +386,6 @@ local LOCAL_GLYPH_CLASS_HINTS = {
   ["glyph-stack"] = true,
   glyphstack = true
 }
-
-local function replace_meta_placeholders(str)
-  if not str or str.t ~= "Str" then
-    return nil
-  end
-
-  local changed = false
-  local text = str.text
-  text = text:gsub("({{%s*meta:([%w_%.-]+)%s*}})", function(full, key)
-    local value = meta_value(key)
-    if value and value ~= "" then
-      changed = true
-      return value
-    end
-    return full
-  end)
-
-  if changed then
-    str.text = text
-    return str
-  end
-
-  return nil
-end
 
 local function ensure_unique_identifier(el)
   if not el or not el.identifier or el.identifier == "" then
@@ -1865,7 +1842,7 @@ return {
     Div = handle_div,
     Header = handle_header,
     Span = handle_span,
-    Str = replace_meta_placeholders,
+    Str = placeholders.expand,
     Table = handle_table,
     Link = handle_link,
     Pandoc = latex_wrapper.latex_sidebar_wrapper

@@ -550,7 +550,7 @@ Use this for Appendix W-style modularity or to inject sidebars stored in `sideba
 
 ### Referencing global metadata inside Markdown
 
-Any inline `{{meta:key}}` placeholder is replaced with the corresponding value from `metadata.yaml` (or other metadata files supplied via `--metadata-file`). For example, `{{meta:version}}` expands to the book’s current version string, keeping the Half-Title page synchronized without editing multiple files. The new build metadata makes `{{meta:build-number}}`, `{{meta:build-date}}`, `{{meta:build-timestamp}}`, `{{meta:version-with-build}}`, `{{meta:last-commit-date}}`, and `{{meta:last-commit-comment}}` available everywhere you need them. Placeholders fall back to the original text if the key is missing, so you can add them incrementally.
+Any inline `{{meta:key}}` placeholder is replaced with the corresponding value from `metadata.yaml` (or other metadata files supplied via `--metadata-file`). For example, `{{meta:version}}` expands to the book’s current version string, keeping the Half-Title page synchronized without editing multiple files. The new build metadata makes `{{meta:build-number}}`, `{{meta:build-date}}`, `{{meta:build-timestamp}}`, `{{meta:version-with-build}}`, `{{meta:last-commit-date}}`, and `{{meta:last-commit-comment}}` available everywhere you need them. Placeholders fall back to the original text if the key is missing, so you can add them incrementally. Title-page text (`titlepage-notice` and `ai-disclosure`) expands them too.
 
 ## 7. Build infrastructure reference
 
