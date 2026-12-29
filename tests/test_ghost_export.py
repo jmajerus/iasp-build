@@ -443,6 +443,11 @@ def test_what_is_not_draft_content_is_kept(tmp_path, source, expected):
     assert _render(tmp_path, source) == (expected or source)
 
 
+def test_a_code_fence_that_never_closes_hides_no_draft_block(tmp_path):
+    # Pandoc reads such a fence as text and the block after it as a div; CommonMark would call it all code.
+    assert _render(tmp_path, "```\ncode\n\n::: {.draft}\nSECRET\n:::\n\nAfter.") == "```\ncode\n\nAfter."
+
+
 def test_an_identifier_that_ends_in_draft_is_not_a_class(tmp_path):
     assert "Kept." in _render(tmp_path, "::: {#notes.draft .note}\nKept.\n:::")
 
