@@ -265,6 +265,226 @@ def wrap_epigraph(inner_md: str) -> str:
     return "\n" + "\n".join(quoted_lines) + "\n"
 
 # ---------------------------------------------------------------------------
+# Bracketed spans
+#
+# Pandoc's `[text]{.class key="value"}` means nothing to Ghost, which prints the
+# brackets and attributes to the reader. They are read as Pandoc reads them and
+# replaced with a <span>, or with just their text. Same rules as iasp-mcp's
+# src/spans.ts and src/inline.ts.
+# ---------------------------------------------------------------------------
+
+_CODE_FENCE_RE = re.compile(r"^(?:\s*>)*\s*(`{3,}|~{3,})")
+_CODE_FENCE_END_RE = re.compile(r"^(?:\s*>)*\s*(`{3,}|~{3,})\s*$")
+_RAW_BLOCK_RE = re.compile(r"^\s{0,3}<(pre|script|style|textarea)(?:\s|>|$)", re.IGNORECASE)
+# A list item or footnote definition: indented lines after it continue it, and are not code.
+_CONTAINER_RE = re.compile(r"^\s*(?:[-*+]|\(?(?:\d+|[A-Za-z]|#)[.)]|\[\^[^\]\s]+\]:)\s")
+
+_QUOTE_PREFIX_RE = re.compile(r"^(?:\s{0,3}>[ \t]?)+")
+
+# A list item or footnote as Pandoc tells one from wrapped text, inside a list or footnote: "A. Smith" is not one.
+_ROMAN = r"(?=[ivxlcdm])m*(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
+_ITEM = (
+    rf"(?:[-*+]|\(?(?:[0-9]+|#|@[A-Za-z0-9_-]*|[abe-hjkn-uwyz]|{_ROMAN})[.)]|\(?[A-Z]\)|[A-Z]\.(?=\s\s)|\[\^[^\]\s]+\]:)(?:\s+|$)"
+)
+_ITEM_RE = re.compile(rf"^\s*{_ITEM}")
+_HEADING_RE = re.compile(rf"^(?:\s*(?:{_ITEM})+)?#+\s")
+_LONE_TAG_RE = re.compile(r"^\s*</?[A-Za-z][^<>]*>\s*$")
+# After a one-line paragraph: the underline that makes it a heading, or the definition that makes it a term.
+_AFTER_ONE_LINE_RE = re.compile(r"^\s*(?:=+|-+)\s*$|^\s{0,3}[:~]\s")
+
+# Raw TeX commands, backslash escapes, HTML tags and comments, and math, none of which hold spans.
+_INLINE_ATOM_RE = re.compile(
+    r"""\\[A-Za-z]+\*?(?:\[[^\]\n]*\]|\{[^{}\n]*\})*"""
+    r"""|\\[\s\S]"""
+    r"""|<!--[\s\S]*?-->"""
+    r"""|</?[A-Za-z](?:"[^"]*"|'[^']*'|[^<>"'])*>"""
+    r"""|\$\$(?:[\s\S]*?\$\$)?"""
+    r"""|\$(?=[^\s$])(?:\\[\s\S]|[^\\$])*?(?<=\S)\$(?!\d)"""
+)
+_SPAN_ATTRIBUTE_RE = re.compile(
+    r"""#(?P<id>[^\s{}"'=]+)"""
+    r"""|\.(?P<cls>[^\W\d_][\w:.-]*)"""
+    r"""|(?P<key>[^\W\d][\w:.-]*)=(?:"(?P<dq>(?:\\[\s\S]|[^"\\])*)"|'(?P<sq>(?:\\[\s\S]|[^'\\])*)'|(?P<bare>[^\s"'{}]*))"""
+    r"""|-"""
+)
+# Attributes HTML itself defines, which a span keeps. Others are dropped, as they are from blocks.
+_SPAN_HTML_ATTRIBUTES = ("title", "lang", "dir", "style")
+
+
+def _prose_chunks(lines: list[str]) -> list[tuple[bool, list[str]]]:
+    """Split lines into (is_prose, lines) blocks; code, raw blocks and blank lines are not prose.
+
+    A prose block ends where Pandoc starts a new one, with or without a blank line, since inline markup ends there.
+    """
+    chunks: list[tuple[bool, list[str]]] = []
+
+    def add(prose: bool, line: str, starts_block: bool = False) -> None:
+        if chunks and chunks[-1][0] == prose and not (prose and starts_block):
+            chunks[-1][1].append(line)
+        else:
+            chunks.append((prose, [line]))
+
+    # By block-quote depth: whether indented lines continue a list item or footnote there.
+    in_container: dict[int, bool] = {}
+    previous_blank = True
+    # The current block: its quote depth, whether a list item can end it, and whether its one line is all of it.
+    block_depth, block_in_container, block_complete = 0, False, False
+    code_fence: str | None = None
+    closing_text: str | None = None
+    for line in lines:
+        if code_fence is not None:
+            previous_blank = False
+            add(False, line)
+            m = _CODE_FENCE_END_RE.match(line)
+            if m and m.group(1)[0] == code_fence[0] and len(m.group(1)) >= len(code_fence):
+                code_fence = None
+            continue
+        if closing_text is not None:
+            previous_blank = False
+            add(False, line)
+            if closing_text in line.lower():
+                closing_text = None
+            continue
+        fence = _CODE_FENCE_RE.match(line)
+        raw = _RAW_BLOCK_RE.match(line)
+        if fence:
+            code_fence = fence.group(1)
+            previous_blank = False
+            add(False, line)
+            continue
+        if raw or line.lstrip().startswith("<!--"):
+            closer = f"</{raw.group(1).lower()}>" if raw else "-->"
+            if closer not in line.lower():
+                closing_text = closer
+                previous_blank = False
+                add(False, line)
+                continue
+        quote = _QUOTE_PREFIX_RE.match(line)
+        content = line[quote.end() :] if quote else line
+        depth = quote.group().count(">") if quote else 0
+        if not content.strip():
+            add(False, line)
+            previous_blank = True
+            continue
+        after_blank, previous_blank = previous_blank, False
+        in_container = {d: value for d, value in in_container.items() if d <= depth}
+        if _CONTAINER_RE.match(content):
+            in_container[depth] = True
+        elif after_blank and not re.match(r" {2,}|\t", content):
+            in_container[depth] = False
+        indented_code = (
+            re.match(r" {4}|\t", content) is not None
+            and not in_container.get(depth, False)
+            and (after_blank or (bool(chunks) and not chunks[-1][0]))
+        )
+        starts_block = (
+            not chunks
+            or not chunks[-1][0]
+            or block_complete
+            or (block_in_container and block_depth == depth and _ITEM_RE.match(content) is not None)
+            or (len(chunks[-1][1]) == 1 and _AFTER_ONE_LINE_RE.match(content) is not None)
+        )
+        block_complete = False
+        if starts_block:
+            block_depth, block_in_container = depth, in_container.get(depth, False)
+            heading = _HEADING_RE.match(content.lstrip() if block_in_container else content)
+            block_complete = bool(heading or _LONE_TAG_RE.match(content))
+        add(not (indented_code or raw), line, starts_block)
+    return chunks
+
+
+def _parse_span_attributes(text: str, start: int) -> tuple[str, list[str], dict[str, str], int] | None:
+    """Return (id, classes, attrs, end) for the attribute list at `start`, or None if it isn't one."""
+    if text[start : start + 1] != "{":
+        return None
+    identifier = ""
+    classes: list[str] = []
+    attrs: dict[str, str] = {}
+    pos = start + 1
+    while True:
+        while text[pos : pos + 1].isspace():
+            pos += 1
+        if text[pos : pos + 1] == "}":
+            return identifier, classes, attrs, pos + 1
+        m = _SPAN_ATTRIBUTE_RE.match(text, pos)
+        if not m:
+            return None
+        pos = m.end()
+        following = text[pos : pos + 1]
+        if not (following == "}" or following.isspace()):
+            return None
+        if m.group("id"):
+            identifier = m.group("id")
+        elif m.group("cls"):
+            classes.extend(c for c in m.group("cls").split(".") if c)
+        elif m.group("key"):
+            value = m.group("dq") or m.group("sq") or m.group("bare") or ""
+            attrs[m.group("key")] = re.sub(r"\s+", " ", re.sub(r"\\([^\w\s]|_)", r"\1", value))
+
+
+def _escape_attribute(value: str) -> str:
+    return value.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
+
+
+def _render_span(inner: str, identifier: str, classes: list[str], attrs: dict[str, str]) -> str:
+    # Ghost gets the final build, which leaves out `.draft` text.
+    if any(c.lower() == "draft" for c in classes):
+        return ""
+    kept = [c for c in classes if c.lower() != "final"]
+    html_attrs = []
+    if identifier:
+        html_attrs.append(f'id="{_escape_attribute(identifier)}"')
+    if kept:
+        html_attrs.append(f'class="{_escape_attribute(" ".join(kept))}"')
+    html_attrs.extend(f'{key}="{_escape_attribute(attrs[key])}"' for key in _SPAN_HTML_ATTRIBUTES if key in attrs)
+    return f"<span {' '.join(html_attrs)}>{inner}</span>" if html_attrs else inner
+
+
+def _rewrite_prose_spans(text: str) -> str:
+    out: list[str] = []
+    # Where each open `[` sits in `out`, and whether it can open a span.
+    open_brackets: list[tuple[int, bool]] = []
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        end = i
+        if ch == "`":
+            run = re.compile(r"`+").match(text, i)
+            assert run is not None
+            closer = re.compile(rf"(?<!`)`{{{len(run.group())}}}(?!`)").search(text, run.end())
+            end = closer.end() if closer else run.end()
+        elif ch in "\\<$":
+            m = _INLINE_ATOM_RE.match(text, i)
+            end = m.end() if m else i
+        if end > i:
+            out.append(text[i:end])
+            i = end
+            continue
+        if ch == "[":
+            # `[^1]` is a footnote reference; the second half of `[text][ref]` belongs to a link.
+            open_brackets.append((len(out), text[i + 1 : i + 2] != "^" and text[max(i - 1, 0) : i] != "]"))
+        elif ch == "]" and open_brackets:
+            at, can_open = open_brackets.pop()
+            parsed = _parse_span_attributes(text, i + 1) if can_open else None
+            if parsed:
+                identifier, classes, attrs, i = parsed
+                inner = "".join(out[at + 1 :])
+                del out[at:]
+                out.append(_render_span(inner, identifier, classes, attrs))
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def rewrite_bracketed_spans(body: str) -> str:
+    """Replace Pandoc bracketed spans outside code, math and raw HTML with HTML spans, or just their text."""
+    return "\n".join(
+        _rewrite_prose_spans("\n".join(lines)) if prose else "\n".join(lines)
+        for prose, lines in _prose_chunks(body.split("\n"))
+    )
+
+# ---------------------------------------------------------------------------
 # Main exporter class
 # ---------------------------------------------------------------------------
 
@@ -295,7 +515,7 @@ class GhostExporter:
         text = path.read_text(encoding="utf-8")
         lines = _normalize_fences(text.splitlines())
         nodes, _ = parse_lines(lines)
-        return self._render_mixed(nodes, path.parent)
+        return rewrite_bracketed_spans(self._render_mixed(nodes, path.parent))
 
     def _load_ai_metadata(self, path: Path) -> dict[str, object]:
         sidecar = path.with_suffix(".ai.json")
