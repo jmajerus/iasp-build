@@ -83,12 +83,14 @@ DEFN_STYLE     = _V(bg="#f0fdf4", border="#22c55e", badge_bg="#16a34a", badge_fg
 @dataclass
 class TextLine:
     text: str
+    is_code: bool = False
 
 @dataclass
 class FenceNode:
     classes: list[str]
     attrs: dict[str, str]
     children: list[Union["TextLine", "FenceNode"]] = field(default_factory=list)
+    closed: bool = True
 
 Node = Union[TextLine, FenceNode]
 
@@ -96,8 +98,26 @@ Node = Union[TextLine, FenceNode]
 # Parser
 # ---------------------------------------------------------------------------
 
-_FENCE_OPENER_RE = re.compile(r"^:::\s*(.+)$")
-_FENCE_CLOSER_RE = re.compile(r"^:::\s*$")
+# Three colons or more, as in Pandoc; a closer needn't be as long as its opener.
+_FENCE_CLOSER_RE = re.compile(r"^:{3,}\s*$")
+_CODE_OPENER_RE = re.compile(r"^\s*(?:(`{3,})[^`]*|(~{3,}).*)$")
+
+
+def _code_lines(lines: list[str]) -> list[bool]:
+    """Which lines belong to a fenced code block, where `:::` is only text. One that never closes isn't a block."""
+    in_code = [False] * len(lines)
+    i = 0
+    while i < len(lines):
+        m = _CODE_OPENER_RE.match(lines[i])
+        if m:
+            marker = m.group(1) or m.group(2)
+            closer = re.compile(rf"^\s*{re.escape(marker[0])}{{{len(marker)},}}\s*$")
+            end = next((j for j in range(i + 1, len(lines)) if closer.match(lines[j])), None)
+            if end is not None:
+                in_code[i : end + 1] = [True] * (end + 1 - i)
+                i = end
+        i += 1
+    return in_code
 
 
 def _parse_fence_header(line: str) -> tuple[list[str] | None, dict[str, str]]:
@@ -105,7 +125,7 @@ def _parse_fence_header(line: str) -> tuple[list[str] | None, dict[str, str]]:
     stripped = line.strip()
     if not stripped.startswith(":::"):
         return None, {}
-    rest = stripped[3:].strip()
+    rest = stripped.lstrip(":").strip()
     if not rest:
         return None, {}  # closer — not an opener
 
@@ -114,7 +134,7 @@ def _parse_fence_header(line: str) -> tuple[list[str] | None, dict[str, str]]:
 
     if rest.startswith("{"):
         inner = rest.lstrip("{").rstrip("}")
-        for m in re.finditer(r'\.([^\s}{\'\"=]+)|(\w[\w-]*)=(?:"([^"]*)"|\'([^\']*)\'|(\S+))', inner):
+        for m in re.finditer(r'#[^\s}{\'\"=]+|\.([^\s}{\'\"=]+)|(\w[\w-]*)=(?:"([^"]*)"|\'([^\']*)\'|(\S+))', inner):
             if m.group(1):
                 for chunk in m.group(1).lower().split("."):
                     if chunk:
@@ -141,8 +161,8 @@ def _parse_fence_header(line: str) -> tuple[list[str] | None, dict[str, str]]:
     return (classes or ["unknown"]), attrs
 
 
-_SINGLE_LINE_FENCE_RE = re.compile(r"^(:::\s*\{[^}]+\})\s+(.*?)\s*:::$")
-_INLINE_CONTENT_FENCE_RE = re.compile(r"^(:::\s*\{[^}]+\})\s+(.+?)\s*$")
+_SINGLE_LINE_FENCE_RE = re.compile(r"^(:{3,}\s*\{[^}]+\})\s+(.*?)\s*:{3,}$")
+_INLINE_CONTENT_FENCE_RE = re.compile(r"^(:{3,}\s*\{[^}]+\})\s+(.+?)\s*$")
 
 
 def _normalize_fences(lines: list[str]) -> list[str]:
@@ -156,18 +176,22 @@ def _normalize_fences(lines: list[str]) -> list[str]:
     2. Opener with inline content (closer on its own next line):
        ``::: {.class} content`` → opener line, content line
        (the existing closer ``:::`` remains in place).
+
+    In ``::: {.class} :::`` the last colons are decoration, as in Pandoc.
     """
     result: list[str] = []
-    for line in lines:
+    for line, is_code in zip(lines, _code_lines(lines)):
+        if is_code:
+            result.append(line)
+            continue
         stripped = line.strip()
 
         # Case 1: single-line self-closing fence ends with :::
         m = _SINGLE_LINE_FENCE_RE.match(stripped)
         if m:
             opener, content = m.group(1), m.group(2).strip()
-            if content:
-                result.extend([opener, content, ":::"])
-                continue
+            result.extend([opener, content, ":::"] if content else [opener])
+            continue
 
         # Case 2: opener with inline content (curly-brace class spec only)
         m = _INLINE_CONTENT_FENCE_RE.match(stripped)
@@ -182,27 +206,41 @@ def _normalize_fences(lines: list[str]) -> list[str]:
     return result
 
 
-def parse_lines(lines: list[str], start: int = 0) -> tuple[list[Node], int]:
-    """Recursively parse lines into a Node list. Returns (nodes, next_index)."""
+def parse_lines(lines: list[str]) -> list[Node]:
+    """Parse lines into a Node list, nesting what each fence holds."""
     nodes: list[Node] = []
-    i = start
-    while i < len(lines):
-        line = lines[i]
-        stripped = line.strip()
-
-        if _FENCE_CLOSER_RE.match(stripped):
-            i += 1
-            return nodes, i
-
+    open_fences: list[FenceNode] = []
+    for line, is_code in zip(lines, _code_lines(lines)):
+        siblings = open_fences[-1].children if open_fences else nodes
+        if is_code:
+            siblings.append(TextLine(line, is_code=True))
+            continue
+        if open_fences and _FENCE_CLOSER_RE.match(line.strip()):
+            open_fences.pop().closed = True
+            continue
         classes, attrs = _parse_fence_header(line)
-        if classes is not None:
-            i += 1
-            children, i = parse_lines(lines, i)
-            nodes.append(FenceNode(classes=classes, attrs=attrs, children=children))
-        else:
-            nodes.append(TextLine(line))
-            i += 1
-    return nodes, i
+        if classes is None:
+            siblings.append(TextLine(line))
+            continue
+        fence = FenceNode(classes=classes, attrs=attrs, closed=False)
+        siblings.append(fence)
+        open_fences.append(fence)
+    return nodes
+
+
+_HEADING_ATTRIBUTES_RE = re.compile(r"^\s{0,3}#{1,6}\s.*(\{[^{}]*\})\s*$")
+
+
+def _in_final_build(node: Node) -> bool:
+    """Whether a block or heading is published: Ghost gets the final build, which leaves out `.draft`."""
+    if isinstance(node, TextLine):
+        heading = None if node.is_code else _HEADING_ATTRIBUTES_RE.match(node.text)
+        return not heading or "draft" not in (_parse_fence_header(f"::: {heading.group(1)}")[0] or [])
+    if "draft" not in node.classes:
+        return True
+    if not node.closed:
+        print("Warning: a .draft block has no closing ':::', so everything after it was left out.", file=sys.stderr)
+    return False
 
 # ---------------------------------------------------------------------------
 # HTML wrapper builders
@@ -514,7 +552,7 @@ class GhostExporter:
     def _process_file(self, path: Path) -> str:
         text = path.read_text(encoding="utf-8")
         lines = _normalize_fences(text.splitlines())
-        nodes, _ = parse_lines(lines)
+        nodes = parse_lines(lines)
         return rewrite_bracketed_spans(self._render_mixed(nodes, path.parent))
 
     def _load_ai_metadata(self, path: Path) -> dict[str, object]:
@@ -685,7 +723,7 @@ class GhostExporter:
 
     def _render_mixed(self, nodes: list[Node], base_dir: Path) -> str:
         parts: list[str] = []
-        for node in nodes:
+        for node in filter(_in_final_build, nodes):
             if isinstance(node, TextLine):
                 parts.append(node.text)  # all lines pass through, including [^fn]: defs
             else:
@@ -755,7 +793,7 @@ class GhostExporter:
 
     def _render_inner_markdown(self, nodes: list[Node], base_dir: Path) -> str:
         parts: list[str] = []
-        for node in nodes:
+        for node in filter(_in_final_build, nodes):
             if isinstance(node, TextLine):
                 parts.append(node.text)
             else:
@@ -833,7 +871,7 @@ class GhostExporter:
         else:
             return f"<!-- include not found: {path_str} -->"
         inc_text = inc_path.read_text(encoding="utf-8")
-        inc_nodes, _ = parse_lines(_normalize_fences(inc_text.splitlines()))
+        inc_nodes = parse_lines(_normalize_fences(inc_text.splitlines()))
         # Transfer modifier classes (e.g. nobadge) to the outermost FenceNode
         if extra_classes:
             for node in inc_nodes:

@@ -170,7 +170,8 @@ python3 iasp_tooling/scripts/update_ai_turns.py "articles/my-article.md" --clear
 | `::: epigraph` | Markdown blockquote |
 | `::: {.include path="…"}` | Resolved inline; `.nobadge` on include transfers to outermost block |
 | `::: {.article}` | Wrapper stripped; content passed through |
-| `[text]{#id .class lang="fr"}` | `<span>` with its id, classes, `title`, `lang`, `dir` and `style`; other attributes are dropped, and a span with nothing left is just its text. A `.draft` span is left out |
+| `[text]{#id .class lang="fr"}` | `<span>` with its id, classes, `title`, `lang`, `dir` and `style`; other attributes are dropped, and a span with nothing left is just its text |
+| Any block, heading or span marked `.draft` | Left out: the Ghost export is always a final build. For a heading, only the heading itself is left out, as in the PDF and EPUB |
 
 Pandoc citation references such as `[@key]` pass through as written. Replace them with reader-facing citations before publishing.
 
