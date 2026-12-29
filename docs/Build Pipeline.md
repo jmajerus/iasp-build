@@ -185,6 +185,36 @@ All build commands are wrapped in `.vscode/tasks.json`:
 
 A profile can also set `pdf_page` to choose the page for digital PDFs: `"letter"` (the default, 1 in margins), `"a4"`, or `"6x9"`. See [PDF Styling](PDF%20Styling.md#pdf-modes).
 
+### Inheriting Metadata
+
+A standalone profile often needs the main book's citation style, bibliography and AI disclosure. Extend the book's profile instead of repeating them:
+
+```json
+"annex1": {
+  "extends": "default",
+  "order_file": "annexes/annex1/book-order.txt",
+  "metadata": ["annexes/annex1/annex1-metadata.yaml"],
+  "output_basename": "Dehumanization-Frameworks"
+}
+```
+
+The parent's metadata applies beneath the profile's own, so anything the profile sets wins. A profile can extend one that itself extends another.
+
+- **Not inherited, because they describe one work:** `title`, `subtitle`, `abstract`, `description`, `keywords`, `subject`, `date`, `version`, `identifier`, `comment`, `revision`, `cover-image` and `nocite`. Set them in the profile's own metadata when it needs them.
+- **Everything else is inherited**, including `author`, `rights`, `documentclass` and `classoption`. To leave out more keys, list them: `"inherit_except": ["classoption"]`.
+- **`ai-disclosure` is merged field by field.** A profile can set only `placement: titlepage` and keep the parent's `statement`. Every other key is replaced whole.
+- **Of the profile's own settings,** only `pdf_page` is inherited. `order_file`, `cover` and `output_basename` are not.
+
+Each build logs which keys were inherited and which were not. An unknown parent, a loop, or metadata that can't be read stops the build.
+
+### Missing-Metadata Warnings
+
+Some missing metadata changes the output without causing an error. EPUB, PDF, DOCX and RTF builds print a warning when:
+
+- the build has citations but no `csl`, so Pandoc uses its author-date default;
+- the `default` profile prints an AI disclosure and the active profile sets no `ai-disclosure` (use `placement: none` if that is intended);
+- `ai-disclosure` has `placement: copyright`, but no page in the build includes `build/ai-disclosure.md`.
+
 ### Switching Profiles
 
 - **CLI**: `python3 build_book.py --profile annex-1 epub`

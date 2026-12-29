@@ -48,7 +48,8 @@ import shutil
 import subprocess
 import tempfile
 import zipfile
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -56,7 +57,7 @@ from xml.etree import ElementTree as ET
 
 from . import __version__
 from .lib import config as iasp_config
-from .lib import layout_overrides, vscode_tasks
+from .lib import layout_overrides, profile_metadata, vscode_tasks
 from .lib.background_palettes import select_luma_offset
 from .lib.order_sources import BookOrderData, load_book_order, normalize_path
 from .lib.container_walker import flatten_nodes, walk_order_entries, write_wrapper_metadata
@@ -94,6 +95,8 @@ METADATA_YAML = ROOT / "metadata.yaml"
 BUILD_PROFILES_FILE = ROOT / "build-profiles.json"
 METADATA_GENERATOR = TOOLING_ROOT / "scripts" / "generate_metadata_json.py"
 BUILD_METADATA_JSON = BUILD_DIR / "build-metadata.json"
+INHERITED_METADATA_JSON = BUILD_DIR / "inherited-metadata.json"
+MERGED_METADATA_JSON = BUILD_DIR / "merged-metadata.json"
 BUILD_STATE_FILE = ROOT / ".build-info.json"
 TAGGER    = TOOLING_ROOT / "tag_by_dir.py"   # our semantic-tagging helper
 LATEX_DIR = TOOLING_ROOT / "latex"
@@ -229,6 +232,12 @@ class BuildProfile:
     output_basename: str
     # Page for digital (non-print) PDFs. Print builds always use KDP trim.
     pdf_page: str = "letter"
+    # From "extends": the parent's metadata that applies beneath this
+    # profile's own files, and merged values that apply above them.
+    extends: str | None = None
+    inherited_metadata: dict[str, Any] = field(default_factory=dict)
+    merged_metadata: dict[str, Any] = field(default_factory=dict)
+    withheld_keys: list[str] = field(default_factory=list)
 
 
 # Page size and margins for digital PDFs, by the profile's pdf_page.
@@ -273,6 +282,67 @@ def _read_profile_definitions() -> dict[str, dict[str, Any]]:
     return profiles
 
 
+def _profile_metadata_files(entry: dict[str, Any]) -> list[Path]:
+    value = entry.get("metadata")
+    if value is None:
+        # A profile that extends another gets the project's metadata from it.
+        return [] if entry.get("extends") else [METADATA_JSON, METADATA_YAML]
+    if isinstance(value, list):
+        return [_resolve_profile_path(str(item)) for item in value]
+    return [_resolve_profile_path(str(value))]
+
+
+def _profile_chain(name: str, definitions: dict[str, dict[str, Any]]) -> list[str]:
+    """``name`` followed by the profiles it extends, nearest first."""
+
+    chain = [name]
+    while parent := definitions[chain[-1]].get("extends"):
+        parent = str(parent)
+        if parent not in definitions:
+            raise profile_metadata.MetadataError(f"'{chain[-1]}' extends unknown profile '{parent}'")
+        if parent in chain:
+            raise profile_metadata.MetadataError(f"profiles extend each other in a loop: {' -> '.join([*chain, parent])}")
+        chain.append(parent)
+    return chain
+
+
+def _load_source_metadata(entry: dict[str, Any]) -> dict[str, Any]:
+    """The metadata a profile sets itself.
+
+    metadata.json is generated from metadata.yaml, but only later in the
+    build (ensure_metadata_json), so here it can be missing or out of date.
+    Read its source instead.
+    """
+
+    files = _profile_metadata_files(entry)
+    if METADATA_YAML.exists():
+        files = [METADATA_YAML if path == METADATA_JSON else path for path in files]
+    return profile_metadata.load_metadata(files)
+
+
+@dataclass
+class _ResolvedMetadata:
+    effective: dict[str, Any] = field(default_factory=dict)
+    inherited: dict[str, Any] = field(default_factory=dict)
+    merged: dict[str, Any] = field(default_factory=dict)
+    withheld: list[str] = field(default_factory=list)
+
+
+def _resolve_metadata(chain: list[str], definitions: dict[str, dict[str, Any]]) -> _ResolvedMetadata:
+    """The first profile's metadata, and what it takes from the rest of ``chain``."""
+
+    resolved = _ResolvedMetadata()
+    for name in reversed(chain):
+        entry = definitions[name]
+        own = _load_source_metadata(entry)
+        exclude = entry.get("inherit_except") or []
+        if isinstance(exclude, str):
+            exclude = [exclude]
+        inherited, merged, withheld = profile_metadata.inherit(resolved.effective, own, map(str, exclude))
+        resolved = _ResolvedMetadata({**inherited, **own, **merged}, inherited, merged, withheld)
+    return resolved
+
+
 def load_build_profile(profile_name: str | None) -> BuildProfile:
     definitions = _read_profile_definitions()
     resolved_name = profile_name or None
@@ -301,23 +371,23 @@ def load_build_profile(profile_name: str | None) -> BuildProfile:
         print(f"!! Unknown build profile '{resolved_name}'. Available profiles: {available}")
         sys.exit(1)
 
+    try:
+        chain = _profile_chain(resolved_name, definitions)
+        # Without a parent there is nothing to work out; Pandoc reads the files.
+        resolved = _resolve_metadata(chain, definitions) if len(chain) > 1 else _ResolvedMetadata()
+    except profile_metadata.MetadataError as exc:
+        print(f"!! Build profile '{resolved_name}' cannot inherit metadata: {exc}")
+        sys.exit(1)
+
     order_value = entry.get("order_file") or entry.get("order") or "book-order.txt"
     order_path = _resolve_profile_path(str(order_value))
-
-    metadata_value = entry.get("metadata")
-    if metadata_value is None:
-        metadata_files = [METADATA_JSON, METADATA_YAML]
-    elif isinstance(metadata_value, list):
-        metadata_files = [_resolve_profile_path(str(item)) for item in metadata_value]
-    else:
-        metadata_files = [_resolve_profile_path(str(metadata_value))]
 
     cover_value = entry.get("cover") or entry.get("cover_image")
     cover_path = _resolve_profile_path(str(cover_value)) if cover_value else None
 
     basename = str(entry.get("output_basename") or entry.get("output") or DEFAULT_OUTPUT_BASENAME)
 
-    pdf_page = str(entry.get("pdf_page") or "letter")
+    pdf_page = str(next((definitions[n]["pdf_page"] for n in chain if definitions[n].get("pdf_page")), "letter"))
     if pdf_page not in PDF_PAGES:
         allowed = ", ".join(f'"{page}"' for page in PDF_PAGES)
         print(f"!! Build profile '{resolved_name}' has pdf_page {pdf_page!r}; use one of {allowed}.")
@@ -326,11 +396,46 @@ def load_build_profile(profile_name: str | None) -> BuildProfile:
     return BuildProfile(
         name=resolved_name,
         order_file=order_path,
-        metadata_files=metadata_files,
+        metadata_files=_profile_metadata_files(entry),
         cover_image=cover_path,
         output_basename=basename,
         pdf_page=pdf_page,
+        extends=chain[1] if len(chain) > 1 else None,
+        inherited_metadata=resolved.inherited,
+        merged_metadata=resolved.merged,
+        withheld_keys=resolved.withheld,
     )
+
+
+def _write_inherited_metadata(profile: BuildProfile) -> list[Path]:
+    """Write what ``profile`` inherits; return its metadata files in order.
+
+    Pandoc lets a later metadata file replace an earlier one's keys, so
+    inherited values go before the profile's own files and merged values after.
+    """
+
+    files = list(profile.metadata_files)
+    for path, values, position in (
+        (INHERITED_METADATA_JSON, profile.inherited_metadata, 0),
+        (MERGED_METADATA_JSON, profile.merged_metadata, len(files) + 1),
+    ):
+        if not values:
+            path.unlink(missing_ok=True)
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(values, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        files.insert(position, path)
+    return files
+
+
+def report_inheritance(profile: BuildProfile) -> None:
+    if not profile.extends:
+        return
+    taken = sorted({*profile.inherited_metadata, *profile.merged_metadata})
+    print(f"-- Profile '{profile.name}' extends '{profile.extends}'")
+    print(f"--   inherited: {', '.join(taken) or 'nothing'}")
+    if profile.withheld_keys:
+        print(f"--   not inherited: {', '.join(sorted(profile.withheld_keys))}")
 
 
 def digital_pdf_geometry() -> str:
@@ -346,7 +451,7 @@ def apply_profile(profile: BuildProfile) -> None:
 
     PROFILE = profile
     BOOK_ORDER = profile.order_file
-    PROFILE_METADATA_FILES = profile.metadata_files
+    PROFILE_METADATA_FILES = _write_inherited_metadata(profile)
     COVER_IMAGE = profile.cover_image
 
     output_root = BUILD_DIR
@@ -366,6 +471,7 @@ NAV_LINK_PATTERN = re.compile(r'(?P<prefix>href=")text/#(?P<ident>[^"#]+)(?P<suf
 NCX_LINK_PATTERN = re.compile(r'(?P<prefix>content src=")text/#(?P<ident>[^"#]+)(?P<suffix>")')
 ID_ATTR_PATTERN = re.compile(r'id="([^"\s]+)"')
 CITATION_PATTERN = re.compile(r'(?<![A-Za-z0-9_])@([A-Za-z0-9][\w:.-]*)')
+INCLUDE_PATH_PATTERN = re.compile(r'\{[^}\n]*\.include\b[^}\n]*\b(?:path|file|src)="([^"]+)"')
 BIB_ENTRY_START = re.compile(r'@\s*(\w+)\s*([{(])')
 BIB_NON_ENTRY_TYPES = {"comment", "string", "preamble"}
 
@@ -970,8 +1076,7 @@ def append_metadata_files(cmd: list[str]) -> None:
                 text = path.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-            lowered = text.lower()
-            if "bibliography:" in lowered or "bibliography=" in lowered:
+            if re.search(r'\bbibliography"?\s*[:=]', text, re.IGNORECASE):
                 return True
         return False
 
@@ -1511,14 +1616,40 @@ def collect_bibliography_keys() -> set[str]:
     return keys
 
 
-def verify_citations(input_paths: list[str]) -> None:
-    bib_keys = collect_bibliography_keys()
-    if not bib_keys:
-        print("-- Warning: No bibliography keys found; skipping citation validation.")
-        return
+def _csl_reference_keys(value: Any) -> set[str]:
+    """Keys in a CSL list: CSL JSON, or ``references`` in YAML or metadata."""
 
-    reported_keys: set[str] = set()
-    errors: list[tuple[str, int, str, str]] = []
+    if isinstance(value, dict):
+        value = value.get("references")
+    if not isinstance(value, list):
+        return set()
+    return {str(item["id"]) for item in value if isinstance(item, dict) and item.get("id")}
+
+
+def _metadata_bibliography_keys(metadata: dict[str, Any]) -> set[str]:
+    """Citation keys in the bibliography that ``metadata`` gives Pandoc."""
+
+    keys = _csl_reference_keys(metadata)
+    value = metadata.get("bibliography")
+    if not value:
+        return keys | collect_bibliography_keys()
+    for item in value if isinstance(value, list) else [value]:
+        path = ROOT / str(item)
+        try:
+            text = path.read_text(encoding="utf-8")
+            if path.suffix.lower() == ".json":
+                keys |= _csl_reference_keys(json.loads(text))
+            elif path.suffix.lower() in {".yaml", ".yml"}:
+                keys |= _csl_reference_keys(profile_metadata.load_metadata([path]))
+            else:
+                keys |= bibliography_keys_from_text(text)
+        except (OSError, ValueError):
+            continue  # Pandoc reports a bibliography it cannot read.
+    return keys
+
+
+def iter_citations(input_paths: list[str]) -> Iterator[tuple[Path, int, str, str]]:
+    """Yield ``(path, line number, key, line)`` for citations outside code fences."""
 
     for path_str in input_paths:
         path = Path(path_str)
@@ -1546,16 +1677,28 @@ def verify_citations(input_paths: list[str]) -> None:
 
             for match in CITATION_PATTERN.finditer(line):
                 key = match.group(1)
-                if key in SPECIAL_CITATION_KEYS:
-                    continue
-                if key in bib_keys or key in reported_keys:
-                    continue
-                reported_keys.add(key)
-                try:
-                    rel_path = str(path.relative_to(ROOT))
-                except ValueError:
-                    rel_path = str(path)
-                errors.append((rel_path, lineno, key, line.strip()))
+                if key not in SPECIAL_CITATION_KEYS:
+                    yield path, lineno, key, line
+
+
+def verify_citations(input_paths: list[str]) -> None:
+    bib_keys = collect_bibliography_keys()
+    if not bib_keys:
+        print("-- Warning: No bibliography keys found; skipping citation validation.")
+        return
+
+    reported_keys: set[str] = set()
+    errors: list[tuple[str, int, str, str]] = []
+
+    for path, lineno, key, line in iter_citations(input_paths):
+        if key in bib_keys or key in reported_keys:
+            continue
+        reported_keys.add(key)
+        try:
+            rel_path = str(path.relative_to(ROOT))
+        except ValueError:
+            rel_path = str(path)
+        errors.append((rel_path, lineno, key, line.strip()))
 
     if errors:
         print("\n!! Missing citation keys detected:")
@@ -1563,6 +1706,76 @@ def verify_citations(input_paths: list[str]) -> None:
             print(f"   - {key} → {rel_path}:{lineno} :: {context}")
         print("\nPlease add these keys to references.bib (or fix typos) before rebuilding.")
         sys.exit(1)
+
+
+def _includes_disclosure(input_paths: list[str]) -> bool:
+    """Whether any input includes build/ai-disclosure.md, directly or not."""
+
+    target = AI_DISCLOSURE_INCLUDE.resolve()
+    pending = [Path(item) for item in input_paths]
+    seen: set[Path] = set()
+    while pending:
+        path = pending.pop().resolve()
+        if path == target:
+            return True
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        for value in INCLUDE_PATH_PATTERN.findall(path.read_text(encoding="utf-8", errors="ignore")):
+            pending += [ROOT / value, path.parent / value]
+    return False
+
+
+def warn_missing_metadata(input_paths: list[str]) -> None:
+    """Warn about metadata whose absence changes the output without an error.
+
+    - Citations but no ``csl``: Pandoc prints author-date citations.
+    - The main book prints an AI disclosure and this profile sets none.
+    - A ``copyright`` disclosure that no page in this build includes.
+    """
+
+    try:
+        metadata = profile_metadata.load_metadata(PROFILE_METADATA_FILES)
+    except profile_metadata.MetadataError:
+        return  # Pandoc reads the same files next and reports the problem.
+
+    name = PROFILE.name if PROFILE else "default"
+    hint = "" if name == "default" or (PROFILE and PROFILE.extends) else ', or add "extends": "default" to the profile'
+
+    if not metadata.get("csl"):
+        bib_keys = _metadata_bibliography_keys(metadata)
+        if any(key in bib_keys for _path, _line, key, _text in iter_citations(input_paths)):
+            print(
+                f"-- Warning: profile '{name}' has citations but no citation style, so Pandoc uses its "
+                f"author-date default. Set csl in its metadata{hint}."
+            )
+
+    if "ai-disclosure" not in metadata:
+        definitions = _read_profile_definitions()
+        if name != "default" and "default" in definitions:
+            try:
+                book = _resolve_metadata(_profile_chain("default", definitions), definitions).effective
+            except profile_metadata.MetadataError:
+                return  # Building the default profile reports the problem.
+            if _disclosure_placement(book) != "none":
+                print(
+                    f"-- Warning: the default profile prints an AI disclosure but profile '{name}' has none. "
+                    f"Set ai-disclosure in its metadata (placement: none if that is intended){hint}."
+                )
+    elif _disclosure_placement(metadata) == "copyright" and not _includes_disclosure(input_paths):
+        print(
+            f"-- Warning: profile '{name}' has an AI disclosure with placement 'copyright', but no page in this "
+            "build includes build/ai-disclosure.md, so it is not printed. Include it, or set placement: titlepage."
+        )
+
+
+def _disclosure_placement(metadata: dict[str, Any]) -> str:
+    """Where ``metadata`` prints its disclosure; "none" if there is nothing to print."""
+
+    fields = profile_metadata.disclosure_fields(metadata.get("ai-disclosure"))
+    if not (str(fields.get("statement") or "").strip() or metadata.get("provenance")):
+        return "none"
+    return str(fields.get("placement") or "none").strip().lower()
 
 
 def maybe_run_epubcheck(epub_path: Path) -> None:
@@ -2302,6 +2515,7 @@ def build_epub(use_filter: bool = True) -> None:
     ensure_metadata_json()
     inputs = read_book_order()
     verify_citations(inputs)
+    warn_missing_metadata(inputs)
 
     prepare_ai_disclosure_include()
 
@@ -2348,6 +2562,7 @@ def build_office_format(
     ensure_metadata_json()
     inputs = read_book_order()
     verify_citations(inputs)
+    warn_missing_metadata(inputs)
 
     prepare_ai_disclosure_include()
 
@@ -2392,6 +2607,7 @@ def make_pdf_base_cmd(
     ensure_metadata_json()
     inputs = read_book_order(for_format="pdf")
     verify_citations(inputs)
+    warn_missing_metadata(inputs)
     prepare_ai_disclosure_include()
 
     cmd: list[str] = ["pandoc", *inputs, f"--from={PANDOC_MARKDOWN_INPUT}"]
@@ -3244,6 +3460,7 @@ def main(argv: list[str] | None = None) -> None:
 
     print(f"\n== iasp-build {__version__} ==")
     print(f"\n== Using build profile: {profile.name} ==")
+    report_inheritance(profile)
 
     if not args:
         target = "all"
