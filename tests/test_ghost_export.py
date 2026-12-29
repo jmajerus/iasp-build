@@ -446,6 +446,19 @@ def test_what_is_not_draft_content_is_kept(tmp_path, source, expected):
 def test_a_code_fence_that_never_closes_hides_no_draft_block(tmp_path):
     # Pandoc reads such a fence as text and the block after it as a div; CommonMark would call it all code.
     assert _render(tmp_path, "```\ncode\n\n::: {.draft}\nSECRET\n:::\n\nAfter.") == "```\ncode\n\nAfter."
+    assert _render(tmp_path, "```\ncode\n\nKept[ SECRET]{.draft}.") == "```\ncode\n\nKept."
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("::: {.draft} :::\n\nAfter.", "After."),
+        ("::: {.draft} :::\n\nAfter.\n\n::: {.draft} :::\nSECRET\n:::", "After."),
+        ("::: {.draft} :::\n\n::: {.final}\nOne.\n:::\n\n::: {.final} Two. :::", "One.\n\nTwo."),
+    ],
+)
+def test_a_fence_with_colons_at_both_ends_is_empty_when_nothing_closes_it(tmp_path, source, expected):
+    assert _render(tmp_path, source) == expected
 
 
 def test_an_identifier_that_ends_in_draft_is_not_a_class(tmp_path):

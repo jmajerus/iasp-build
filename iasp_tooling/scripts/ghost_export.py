@@ -100,22 +100,38 @@ Node = Union[TextLine, FenceNode]
 
 # Three colons or more, as in Pandoc; a closer needn't be as long as its opener.
 _FENCE_CLOSER_RE = re.compile(r"^:{3,}\s*$")
-_CODE_OPENER_RE = re.compile(r"^\s*(?:(`{3,})[^`]*|(~{3,}).*)$")
+_CODE_OPENER_RE = re.compile(r"^((?:\s*>)*)\s*(?:(`{3,})[^`]*|(~{3,}).*)$")
+_QUOTE_MARKS_RE = re.compile(r"^(?:\s*>)*")
+
+
+def _code_block_end(lines: list[str], start: int) -> int | None:
+    """The last line of the fenced code block that starts at line `start`, or None when none does.
+
+    As in Pandoc, a fence that never closes, or not within its block quote, starts none and is ordinary text.
+    """
+    m = _CODE_OPENER_RE.match(lines[start])
+    if not m:
+        return None
+    depth = m.group(1).count(">")
+    marker = m.group(2) or m.group(3)
+    closer = re.compile(rf"^(?:\s*>){{{depth}}}\s*{marker[0]}{{{len(marker)},}}\s*$")
+    for i in range(start + 1, len(lines)):
+        if _QUOTE_MARKS_RE.match(lines[i]).group().count(">") < depth:
+            return None
+        if closer.match(lines[i]):
+            return i
+    return None
 
 
 def _code_lines(lines: list[str]) -> list[bool]:
-    """Which lines belong to a fenced code block, where `:::` is only text. One that never closes isn't a block."""
+    """Which lines belong to a fenced code block, where headings and `:::` are only text."""
     in_code = [False] * len(lines)
     i = 0
     while i < len(lines):
-        m = _CODE_OPENER_RE.match(lines[i])
-        if m:
-            marker = m.group(1) or m.group(2)
-            closer = re.compile(rf"^\s*{re.escape(marker[0])}{{{len(marker)},}}\s*$")
-            end = next((j for j in range(i + 1, len(lines)) if closer.match(lines[j])), None)
-            if end is not None:
-                in_code[i : end + 1] = [True] * (end + 1 - i)
-                i = end
+        end = _code_block_end(lines, i)
+        if end is not None:
+            in_code[i : end + 1] = [True] * (end + 1 - i)
+            i = end
         i += 1
     return in_code
 
@@ -165,6 +181,23 @@ _SINGLE_LINE_FENCE_RE = re.compile(r"^(:{3,}\s*\{[^}]+\})\s+(.*?)\s*:{3,}$")
 _INLINE_CONTENT_FENCE_RE = re.compile(r"^(:{3,}\s*\{[^}]+\})\s+(.+?)\s*$")
 
 
+def _has_closer(lines: list[str], code: list[bool], start: int) -> bool:
+    """Whether a closing ``:::`` is left for a fence opened on line `start`, once the fences after it have theirs."""
+    depth = 1
+    for line, is_code in zip(lines[start + 1 :], code[start + 1 :]):
+        if is_code:
+            continue
+        stripped = line.strip()
+        single = _SINGLE_LINE_FENCE_RE.match(stripped)
+        if _FENCE_CLOSER_RE.match(stripped):
+            depth -= 1
+            if depth == 0:
+                return True
+        elif not (single and single.group(2)) and _parse_fence_header(stripped)[0] is not None:
+            depth += 1
+    return False
+
+
 def _normalize_fences(lines: list[str]) -> list[str]:
     """Normalize fence lines that carry inline content on the opener.
 
@@ -177,11 +210,13 @@ def _normalize_fences(lines: list[str]) -> list[str]:
        ``::: {.class} content`` → opener line, content line
        (the existing closer ``:::`` remains in place).
 
-    In ``::: {.class} :::`` the last colons are decoration, as in Pandoc.
+    ``::: {.class} :::`` opens a block, as in Pandoc, when a closing ``:::``
+    follows for it; otherwise it is an empty block.
     """
     result: list[str] = []
-    for line, is_code in zip(lines, _code_lines(lines)):
-        if is_code:
+    code = _code_lines(lines)
+    for i, line in enumerate(lines):
+        if code[i]:
             result.append(line)
             continue
         stripped = line.strip()
@@ -190,7 +225,10 @@ def _normalize_fences(lines: list[str]) -> list[str]:
         m = _SINGLE_LINE_FENCE_RE.match(stripped)
         if m:
             opener, content = m.group(1), m.group(2).strip()
-            result.extend([opener, content, ":::"] if content else [opener])
+            if content:
+                result.extend([opener, content, ":::"])
+            else:
+                result.extend([opener] if _has_closer(lines, code, i) else [opener, ":::"])
             continue
 
         # Case 2: opener with inline content (curly-brace class spec only)
@@ -311,8 +349,6 @@ def wrap_epigraph(inner_md: str) -> str:
 # src/spans.ts and src/inline.ts.
 # ---------------------------------------------------------------------------
 
-_CODE_FENCE_RE = re.compile(r"^(?:\s*>)*\s*(`{3,}|~{3,})")
-_CODE_FENCE_END_RE = re.compile(r"^(?:\s*>)*\s*(`{3,}|~{3,})\s*$")
 _RAW_BLOCK_RE = re.compile(r"^\s{0,3}<(pre|script|style|textarea)(?:\s|>|$)", re.IGNORECASE)
 # A list item or footnote definition: indented lines after it continue it, and are not code.
 _CONTAINER_RE = re.compile(r"^\s*(?:[-*+]|\(?(?:\d+|[A-Za-z]|#)[.)]|\[\^[^\]\s]+\]:)\s")
@@ -367,15 +403,12 @@ def _prose_chunks(lines: list[str]) -> list[tuple[bool, list[str]]]:
     previous_blank = True
     # The current block: its quote depth, whether a list item can end it, and whether its one line is all of it.
     block_depth, block_in_container, block_complete = 0, False, False
-    code_fence: str | None = None
+    code_end = -1
     closing_text: str | None = None
-    for line in lines:
-        if code_fence is not None:
+    for i, line in enumerate(lines):
+        if i <= code_end:
             previous_blank = False
             add(False, line)
-            m = _CODE_FENCE_END_RE.match(line)
-            if m and m.group(1)[0] == code_fence[0] and len(m.group(1)) >= len(code_fence):
-                code_fence = None
             continue
         if closing_text is not None:
             previous_blank = False
@@ -383,10 +416,10 @@ def _prose_chunks(lines: list[str]) -> list[tuple[bool, list[str]]]:
             if closing_text in line.lower():
                 closing_text = None
             continue
-        fence = _CODE_FENCE_RE.match(line)
+        block_end = _code_block_end(lines, i)
         raw = _RAW_BLOCK_RE.match(line)
-        if fence:
-            code_fence = fence.group(1)
+        if block_end is not None:
+            code_end = block_end
             previous_blank = False
             add(False, line)
             continue
