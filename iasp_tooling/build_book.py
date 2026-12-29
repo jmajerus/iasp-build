@@ -299,40 +299,48 @@ def _profile_chain(name: str, definitions: dict[str, dict[str, Any]]) -> list[st
     while parent := definitions[chain[-1]].get("extends"):
         parent = str(parent)
         if parent not in definitions:
-            print(f"!! Build profile '{chain[-1]}' extends unknown profile '{parent}'.")
-            sys.exit(1)
+            raise profile_metadata.MetadataError(f"'{chain[-1]}' extends unknown profile '{parent}'")
         if parent in chain:
-            print(f"!! Build profiles extend each other in a loop: {' -> '.join([*chain, parent])}")
-            sys.exit(1)
+            raise profile_metadata.MetadataError(f"profiles extend each other in a loop: {' -> '.join([*chain, parent])}")
         chain.append(parent)
     return chain
 
 
-def _resolve_inheritance(
-    chain: list[str], definitions: dict[str, dict[str, Any]]
-) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
-    """What the first profile in ``chain`` takes from the rest."""
+def _load_source_metadata(entry: dict[str, Any]) -> dict[str, Any]:
+    """The metadata a profile sets itself.
 
-    if len(chain) == 1:
-        return {}, {}, []
+    metadata.json is generated from metadata.yaml, but only later in the
+    build (ensure_metadata_json), so here it can be missing or out of date.
+    Read its source instead.
+    """
 
-    inherited: dict[str, Any] = {}
-    merged: dict[str, Any] = {}
-    withheld: list[str] = []
-    effective: dict[str, Any] = {}
-    try:
-        for name in reversed(chain):
-            entry = definitions[name]
-            own = profile_metadata.load_metadata(_profile_metadata_files(entry))
-            exclude = entry.get("inherit_except") or []
-            if isinstance(exclude, str):
-                exclude = [exclude]
-            inherited, merged, withheld = profile_metadata.inherit(effective, own, map(str, exclude))
-            effective = {**inherited, **own, **merged}
-    except profile_metadata.MetadataError as exc:
-        print(f"!! Build profile '{chain[0]}' cannot inherit metadata: {exc}")
-        sys.exit(1)
-    return inherited, merged, withheld
+    files = _profile_metadata_files(entry)
+    if METADATA_YAML.exists():
+        files = [METADATA_YAML if path == METADATA_JSON else path for path in files]
+    return profile_metadata.load_metadata(files)
+
+
+@dataclass
+class _ResolvedMetadata:
+    effective: dict[str, Any] = field(default_factory=dict)
+    inherited: dict[str, Any] = field(default_factory=dict)
+    merged: dict[str, Any] = field(default_factory=dict)
+    withheld: list[str] = field(default_factory=list)
+
+
+def _resolve_metadata(chain: list[str], definitions: dict[str, dict[str, Any]]) -> _ResolvedMetadata:
+    """The first profile's metadata, and what it takes from the rest of ``chain``."""
+
+    resolved = _ResolvedMetadata()
+    for name in reversed(chain):
+        entry = definitions[name]
+        own = _load_source_metadata(entry)
+        exclude = entry.get("inherit_except") or []
+        if isinstance(exclude, str):
+            exclude = [exclude]
+        inherited, merged, withheld = profile_metadata.inherit(resolved.effective, own, map(str, exclude))
+        resolved = _ResolvedMetadata({**inherited, **own, **merged}, inherited, merged, withheld)
+    return resolved
 
 
 def load_build_profile(profile_name: str | None) -> BuildProfile:
@@ -363,8 +371,13 @@ def load_build_profile(profile_name: str | None) -> BuildProfile:
         print(f"!! Unknown build profile '{resolved_name}'. Available profiles: {available}")
         sys.exit(1)
 
-    chain = _profile_chain(resolved_name, definitions)
-    inherited, merged, withheld = _resolve_inheritance(chain, definitions)
+    try:
+        chain = _profile_chain(resolved_name, definitions)
+        # Without a parent there is nothing to work out; Pandoc reads the files.
+        resolved = _resolve_metadata(chain, definitions) if len(chain) > 1 else _ResolvedMetadata()
+    except profile_metadata.MetadataError as exc:
+        print(f"!! Build profile '{resolved_name}' cannot inherit metadata: {exc}")
+        sys.exit(1)
 
     order_value = entry.get("order_file") or entry.get("order") or "book-order.txt"
     order_path = _resolve_profile_path(str(order_value))
@@ -388,9 +401,9 @@ def load_build_profile(profile_name: str | None) -> BuildProfile:
         output_basename=basename,
         pdf_page=pdf_page,
         extends=chain[1] if len(chain) > 1 else None,
-        inherited_metadata=inherited,
-        merged_metadata=merged,
-        withheld_keys=withheld,
+        inherited_metadata=resolved.inherited,
+        merged_metadata=resolved.merged,
+        withheld_keys=resolved.withheld,
     )
 
 
@@ -1603,6 +1616,38 @@ def collect_bibliography_keys() -> set[str]:
     return keys
 
 
+def _csl_reference_keys(value: Any) -> set[str]:
+    """Keys in a CSL list: CSL JSON, or ``references`` in YAML or metadata."""
+
+    if isinstance(value, dict):
+        value = value.get("references")
+    if not isinstance(value, list):
+        return set()
+    return {str(item["id"]) for item in value if isinstance(item, dict) and item.get("id")}
+
+
+def _metadata_bibliography_keys(metadata: dict[str, Any]) -> set[str]:
+    """Citation keys in the bibliography that ``metadata`` gives Pandoc."""
+
+    keys = _csl_reference_keys(metadata)
+    value = metadata.get("bibliography")
+    if not value:
+        return keys | collect_bibliography_keys()
+    for item in value if isinstance(value, list) else [value]:
+        path = ROOT / str(item)
+        try:
+            text = path.read_text(encoding="utf-8")
+            if path.suffix.lower() == ".json":
+                keys |= _csl_reference_keys(json.loads(text))
+            elif path.suffix.lower() in {".yaml", ".yml"}:
+                keys |= _csl_reference_keys(profile_metadata.load_metadata([path]))
+            else:
+                keys |= bibliography_keys_from_text(text)
+        except (OSError, ValueError):
+            continue  # Pandoc reports a bibliography it cannot read.
+    return keys
+
+
 def iter_citations(input_paths: list[str]) -> Iterator[tuple[Path, int, str, str]]:
     """Yield ``(path, line number, key, line)`` for citations outside code fences."""
 
@@ -1698,7 +1743,7 @@ def warn_missing_metadata(input_paths: list[str]) -> None:
     hint = "" if name == "default" or (PROFILE and PROFILE.extends) else ', or add "extends": "default" to the profile'
 
     if not metadata.get("csl"):
-        bib_keys = collect_bibliography_keys()
+        bib_keys = _metadata_bibliography_keys(metadata)
         if any(key in bib_keys for _path, _line, key, _text in iter_citations(input_paths)):
             print(
                 f"-- Warning: profile '{name}' has citations but no citation style, so Pandoc uses its "
@@ -1706,12 +1751,12 @@ def warn_missing_metadata(input_paths: list[str]) -> None:
             )
 
     if "ai-disclosure" not in metadata:
-        default = _read_profile_definitions().get("default")
-        if name != "default" and default is not None:
+        definitions = _read_profile_definitions()
+        if name != "default" and "default" in definitions:
             try:
-                book = profile_metadata.load_metadata(_profile_metadata_files(default))
+                book = _resolve_metadata(_profile_chain("default", definitions), definitions).effective
             except profile_metadata.MetadataError:
-                return
+                return  # Building the default profile reports the problem.
             if _disclosure_placement(book) != "none":
                 print(
                     f"-- Warning: the default profile prints an AI disclosure but profile '{name}' has none. "

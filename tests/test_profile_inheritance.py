@@ -219,6 +219,17 @@ def test_inherited_bibliography_is_not_overridden(project):
     assert "--metadata" not in cmd
 
 
+@pytest.mark.parametrize("files", [["metadata.json", "metadata.yaml"], ["metadata.json"], None])
+def test_generated_json_is_not_inherited_from(project, files):
+    """metadata.json is rewritten from metadata.yaml only later in the build."""
+
+    default = {} if files is None else {"metadata": files}
+    root = project({"default": default, "annex": {"extends": "default"}}, metadata="csl: new.csl\n")
+    assert _use("annex") == {"csl": "new.csl"}  # not written yet
+    (root / "metadata.json").write_text('{"csl": "old.csl", "removed-key": true}', encoding="utf-8")
+    assert _use("annex") == {"csl": "new.csl"}  # out of date
+
+
 # ---------------------------------------------------------------------------
 # Warnings
 # ---------------------------------------------------------------------------
@@ -238,6 +249,47 @@ def test_warns_when_only_the_book_has_a_disclosure(project, capsys):
     root = project({"annex": {"metadata": ["annex.yaml"]}}, annex="title: Annex\n")
     _use("annex")
     assert "default profile prints an AI disclosure but profile 'annex' has none" in _warnings(capsys, root, "Text.\n")
+
+
+def test_warns_when_the_book_inherits_its_disclosure(project, capsys):
+    root = project(
+        {
+            "shared": {"metadata": ["book.yaml"]},
+            "default": {"extends": "shared"},
+            "annex": {"metadata": ["annex.yaml"]},
+        },
+        annex="title: Annex\n",
+    )
+    _use("annex")
+    assert "default profile prints an AI disclosure but profile 'annex' has none" in _warnings(capsys, root, "Text.\n")
+
+
+def test_a_broken_default_does_not_stop_an_independent_profile(project, capsys):
+    root = project({"default": {"extends": "nope"}, "annex": {"metadata": ["annex.yaml"]}}, annex="title: Annex\n")
+    _use("annex")
+    assert _warnings(capsys, root, "Text.\n") == ""
+
+
+@pytest.mark.parametrize(
+    ("setting", "name", "content"),
+    [
+        ("bibliography: other.bib", "other.bib", "@book{roe2021, title={T}}\n"),
+        ("bibliography: [missing.bib, other.json]", "other.json", '[{"id": "roe2021"}]'),
+        ("bibliography: other.yaml", "other.yaml", "references:\n- id: roe2021\n"),
+        ("references:\n- id: roe2021", None, None),
+    ],
+)
+def test_style_warning_uses_the_profiles_own_bibliography(project, capsys, setting, name, content):
+    root = project(
+        {"default": {"metadata": ["book.yaml"]}, "annex": {"extends": "default"}},
+        book=setting + "\n",
+    )
+    (root / "references.bib").unlink()
+    if name:
+        (root / name).write_text(content, encoding="utf-8")
+    _use("annex")
+    assert "'annex' has citations but no citation style" in _warnings(capsys, root, "Cited [@roe2021].\n")
+    assert _warnings(capsys, root, "Follow @handle.\n") == ""
 
 
 def test_placement_none_is_a_deliberate_choice(project, capsys):
