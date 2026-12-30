@@ -17,6 +17,8 @@ To refresh it together with the conformance fixtures, run:
 
     python3 -m iasp_tooling.scripts.vendor_provenance_conformance /path/to/provenance-mcp
 
-then run the test suite. Builds never fetch the table; only this script does,
-over the LAN. If the service is unreachable, `--table-from-repo` copies the
-checkout's `tables/match-table.json` instead.
+then run the test suite. If the service is unreachable, `--table-from-repo`
+copies the checkout's `tables/match-table.json` instead.
+
+This copy is only a fallback. Builds fetch the live table from provenance-mcp,
+and use this one when the service can't be reached or `PROVENANCE_BASE=off`.

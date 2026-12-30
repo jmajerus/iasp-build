@@ -76,12 +76,12 @@ The `provenance` key and its semantics are defined in provenance-mcp's design do
 
 Stamping and client identity stay JavaScript-only in provenance-mcp.
 
-**Vendored, pinned data.** iasp-build ships, as package data:
+**Match table.** A build fetches the table provenance-mcp serves, because a pinned copy left out models added since the last release (changed 2026-12-29). iasp-build also ships, as package data:
 
-- the published match table;
+- a copy of the served match table, used when the service can't be reached;
 - every conformance file except `stamp.json`.
 
-Builds never need the network, and a vocabulary refresh rides on an iasp-build release. iasp-build's pytest suite runs the vendored fixtures, and a CI drift check compares them with provenance-mcp's. Optional and low priority: a project-level `provenance_table` setting in `iasp-config.yaml` pointing at a newer table.
+Builds still work without the network. iasp-build's pytest suite runs the vendored fixtures, and a CI drift check compares them with provenance-mcp's. A project can pin a table with `provenance.table` in `iasp-config.yaml`.
 
 **Recorded in every build.** The build log prints the table's `sources`: the `generative-systems` version and log, the models.dev snapshot date and the overlay revision. That records which vocabulary each build matched against.
 

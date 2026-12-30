@@ -50,7 +50,7 @@ import tempfile
 import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -1245,6 +1245,39 @@ def _provenance_warning(code: str, detail: str) -> None:
     print(f"-- Warning: provenance [{code}] {detail}")
 
 
+def _provenance_table() -> tuple[Any, str]:
+    """The match table for this build, and where it came from.
+
+    ``provenance.table`` in iasp-config pins a file. Otherwise provenance-mcp's
+    live table is used, and the copy saved with iasp-build only when the service
+    can't be used or ``PROVENANCE_BASE=off``.
+    """
+
+    from .provenance import SERVICE_URL, fetch_table, load_table
+
+    table_setting = PROVENANCE_SETTINGS.get("table")
+    if table_setting:
+        return load_table(_resolve_profile_path(str(table_setting))), f"table: {table_setting}"
+
+    base = os.environ.get("PROVENANCE_BASE", "").strip() or SERVICE_URL
+    if base.lower() != "off":
+        try:
+            return fetch_table(base), f"live from {base}"
+        except (OSError, ValueError) as exc:
+            reason = f"no usable match table from provenance-mcp ({exc})"
+    else:
+        reason = "PROVENANCE_BASE=off"
+    table = load_table()
+    saved = str(table.sources.get("modelsDev", {}).get("snapshot", "?"))
+    try:
+        days = (date.today() - date.fromisoformat(saved)).days
+        age = f", {days} day{'' if days == 1 else 's'} old" if days > 0 else ""
+    except ValueError:
+        age = ""
+    print(f"-- Warning: provenance: {reason}; using the copy saved with iasp-build ({saved}{age}), which may lack newer models")
+    return table, "saved copy"
+
+
 def prepare_provenance() -> str | None:
     """Check ``provenance`` metadata and compute its credit line.
 
@@ -1262,11 +1295,10 @@ def prepare_provenance() -> str | None:
     if provenance is None:
         return None
 
-    from .provenance import load_table, render_credit_line, resolve, validate
+    from .provenance import render_credit_line, resolve, validate
 
-    table_setting = PROVENANCE_SETTINGS.get("table")
     try:
-        table = load_table(_resolve_profile_path(str(table_setting)) if table_setting else None)
+        table, origin = _provenance_table()
     except (OSError, ValueError) as exc:
         print(f"-- Warning: provenance: unable to load the match table ({exc}); skipping checks")
         return None
@@ -1275,13 +1307,13 @@ def prepare_provenance() -> str | None:
     systems = sources.get("generativeSystems", {})
     overlay = sources.get("overlay", {})
     print(
-        "-- Provenance vocabulary: generative-systems v{v} ({log}), models.dev {md}, overlay rev {ov}{ovsrc}{custom}".format(
+        "-- Provenance vocabulary: generative-systems v{v} ({log}), models.dev {md}, overlay rev {ov}{ovsrc} [{origin}]".format(
             v=systems.get("version", "?"),
             log=str(systems.get("log", "?"))[:8],
             md=sources.get("modelsDev", {}).get("snapshot", "?"),
             ov=overlay.get("revision", "?"),
             ovsrc=f" ({overlay['source']})" if overlay.get("source") else "",
-            custom=f" [table: {table_setting}]" if table_setting else "",
+            origin=origin,
         )
     )
 

@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 import sys
+import threading
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+
+from iasp_tooling.provenance import fetch_table, load_table
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 requires_pandoc = pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc is required")
@@ -37,8 +43,8 @@ def _project(root: Path, metadata: str) -> None:
     (root / "book-order.txt").write_text("chapters/ch1.md\n", encoding="utf-8")
 
 
-def _build(root: Path) -> str:
-    env = os.environ.copy()
+def _build(root: Path, **extra: str) -> str:
+    env = {**os.environ, **extra}
     env["PYTHONPATH"] = str(CHECKOUT)
     env["SKIP_EPUBCHECK"] = "1"
     env.pop("IASP_CONFIG_PATH", None)
@@ -104,3 +110,84 @@ def test_no_provenance_means_no_provenance_output(tmp_path):
     assert "-- Provenance" not in log and "provenance [" not in log
     title, body = _epub(root)
     assert "ai-disclosure" not in title and "ai-disclosure" not in body
+
+
+@contextmanager
+def _service(body: bytes, status: int = 200):
+    """A provenance-mcp stand-in; yields its base URL and the paths asked for."""
+
+    asked: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            self.send_response(status)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}", asked
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def _table_with(label: str) -> bytes:
+    raw = json.loads(json.dumps(load_table().raw))
+    raw["overlay"].append({"label": label, "model": None, "local": True, "systems": ["codex"]})
+    return json.dumps(raw).encode("utf-8")
+
+
+@requires_pandoc
+def test_a_model_just_added_to_the_service_is_known_without_a_release(tmp_path):
+    root = tmp_path / "p"
+    _project(root, PROVENANCE + "ai-disclosure:\n  placement: titlepage\n")
+    with _service(_table_with("Imaginary Model 9")) as (base, asked):
+        log = _build(root, PROVENANCE_BASE=base + "/")
+    assert asked == ["/api/match-table"]
+    assert f"[live from {base}/]" in log
+    assert "[unknownModel]" not in log and "saved with iasp-build" not in log
+
+
+@requires_pandoc
+def test_a_pinned_table_is_used_without_asking_the_service(tmp_path):
+    root = tmp_path / "p"
+    _project(root, PROVENANCE)
+    (root / "pinned.json").write_bytes(_table_with("Imaginary Model 9"))
+    with (root / "iasp-config.yaml").open("a", encoding="utf-8") as config:
+        config.write("provenance:\n  table: pinned.json\n")
+    with _service(b"{}") as (base, asked):
+        log = _build(root, PROVENANCE_BASE=base)
+    assert asked == []
+    assert "[table: pinned.json]" in log and "[unknownModel]" not in log
+
+
+@requires_pandoc
+def test_an_unreachable_service_falls_back_to_the_saved_copy_and_says_so(tmp_path):
+    root = tmp_path / "p"
+    _project(root, PROVENANCE)
+    with _service(b"") as (base, _asked):
+        pass  # closed again: nothing listens there now
+    log = _build(root, PROVENANCE_BASE=base)
+    saved = load_table().sources["modelsDev"]["snapshot"]
+    assert f"using the copy saved with iasp-build ({saved}" in log and "[saved copy]" in log
+    assert "-- Provenance credit line: By Claude (Opus 5.5)" in log
+
+
+@pytest.mark.parametrize("body, status", [
+    (b"<html>", 200), (b"[]", 200), (b'{"schema": 2}', 200), (b"{}", 503), (b"\xff\xfe\x00", 200),
+    (json.dumps({"schema": 1, "sources": {}, **{k: [{}] for k in ("providers", "systems", "makers", "models", "overlay")}}).encode(), 200),
+    (json.dumps({"schema": 1, "sources": {}, "providers": [], "systems": [], "makers": [], "models": [], "overlay": []}).encode(), 200),
+])
+def test_an_unusable_answer_is_refused(body, status):
+    with _service(body, status) as (base, _asked):
+        with pytest.raises((OSError, ValueError)):
+            fetch_table(base)

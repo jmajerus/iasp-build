@@ -316,7 +316,7 @@ If `ai-disclosure` is absent, outputs don't change. The only trace is an empty `
 
 ### Contributor Provenance
 
-`provenance` records who contributed to the work, human and generative, in one list. The shared rules (matching, collaboration, credit lines) are canonical in provenance-mcp's `docs/DESIGN.md`. iasp-build runs a Python port of the build-time subset against a vendored match table.
+`provenance` records who contributed to the work, human and generative, in one list. The shared rules (matching, collaboration, credit lines) are canonical in provenance-mcp's `docs/DESIGN.md`. iasp-build runs a Python port of the build-time subset against provenance-mcp's live match table, so a model added there is known to the next build.
 
 ```yaml
 author: ["Jane Doe"]
@@ -337,7 +337,8 @@ provenance:
 
 **What a build does:**
 
-- Logs the match table's sources: the vocabulary versions it matched against.
+- Fetches the match table from provenance-mcp (`GET /api/match-table`). If the service can't be reached, the build warns and uses the copy saved with iasp-build, which may lack newer models.
+- Logs the match table's sources: the vocabulary versions it matched against, and whether the table was live, saved or pinned.
 - Prints each problem as a warning with a stable code. Examples:
   - `unknownModel`;
   - `generativeTailUnknownName`;
@@ -351,12 +352,14 @@ The settings in `iasp-config.yaml` are optional:
 
 ```yaml
 provenance:
-  table: path/to/match-table.json   # use a newer table than the vendored one
+  table: path/to/match-table.json   # pin a table instead of fetching the live one
   templates:                        # local credit template override; logged on every build
     directed: "By {hosts}, guided by {author}"
 ```
 
-If `provenance` is absent, nothing is checked or printed.
+The `PROVENANCE_BASE` environment variable sets the service's address (default `http://provenance-mcp.localdomain:8000`). `off` always uses the saved copy.
+
+If `provenance` is absent, nothing is fetched, checked or printed.
 
 ---
 

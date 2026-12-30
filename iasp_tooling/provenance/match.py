@@ -10,8 +10,10 @@ fixtures next to it. Function names follow the fixture areas:
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
+import urllib.request
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -24,6 +26,7 @@ REASONING_VALUES = frozenset(
 KIND_VALUES = frozenset({"human", "generative"})
 UNNAMED_GENERATIVE = "generative assistance"
 REVIEWED_BY_MAX = 80
+SERVICE_URL = "http://provenance-mcp.localdomain:8000"
 
 _WS = re.compile(r"\s+")
 _TAIL = re.compile(r"^(.+?)\s+\((.+)\)$", re.DOTALL)
@@ -120,8 +123,39 @@ class MatchTable:
         return None
 
 
+def check_table(data: bytes, origin: str) -> dict[str, Any]:
+    """Parse a schema-1 match table; raise ValueError if it isn't one."""
+
+    try:
+        table = json.loads(data)
+    except ValueError as exc:
+        raise ValueError(f"{origin}: not JSON ({exc})") from exc
+    schema = table.get("schema") if isinstance(table, dict) else "?"
+    if schema != 1:
+        raise ValueError(f"{origin}: expected a schema-1 match table, got schema {schema}")
+    if not isinstance(table.get("sources"), dict):
+        raise ValueError(f"{origin}: match table has no 'sources'")
+    for key in ("providers", "systems", "makers", "models", "overlay"):
+        if not (isinstance(table.get(key), list) and table[key]):
+            raise ValueError(f"{origin}: match table has no '{key}'")
+    return table
+
+
+def fetch_table(base: str = SERVICE_URL, timeout: float = 5.0) -> MatchTable:
+    """The match table provenance-mcp serves now. Raises OSError or ValueError when there is none to use."""
+
+    url = base.rstrip("/") + "/api/match-table"
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            return MatchTable.from_dict(check_table(response.read(), url))
+    except http.client.HTTPException as exc:
+        raise OSError(f"{url}: {exc!r}") from exc
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(f"{url}: malformed match table ({exc!r})") from exc
+
+
 def load_table(path: str | Path | None = None) -> MatchTable:
-    """Load a match table; by default the one vendored with iasp-build."""
+    """Load a match table from a file; by default the copy vendored with iasp-build."""
 
     if path is None:
         vendored = resources.files(__package__).joinpath("data", "match-table.json")

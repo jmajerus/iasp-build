@@ -15,7 +15,10 @@ from __future__ import annotations
 
 from .match import (
     COLLABORATION_VALUES,
+    SERVICE_URL,
     MatchTable,
+    check_table,
+    fetch_table,
     infer_collaboration,
     load_table,
     render_credit_line,
@@ -26,6 +29,9 @@ from .match import (
 __all__ = [
     "COLLABORATION_VALUES",
     "MatchTable",
+    "SERVICE_URL",
+    "check_table",
+    "fetch_table",
     "infer_collaboration",
     "load_table",
     "render_credit_line",
