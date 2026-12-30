@@ -149,6 +149,8 @@ def test_a_collection_can_be_a_name_path_or_key(zotero, name):
     ({"colection": "x"}, "unknown settings: colection"),
     ({"when_stale": "maybe"}, "when_stale must be"),
     ({"wait": "soon"}, "wait must be"),
+    ({"wait": float("inf")}, "wait must be"),
+    ({"wait": float("nan")}, "wait must be"),
 ])
 def test_wrong_settings_stop_the_build(zotero, tmp_path, capsys, settings, message):
     assert not check(tmp_path, config(zotero, **settings))
@@ -169,14 +171,16 @@ def test_a_stopped_build_has_not_run_hooks_or_generated_files(zotero, tmp_path):
     hook.write_text("open('hook-ran', 'w')\n", encoding="utf-8")
     settings = config(zotero, wait=0) | {"layout": {"running_headers": {"body": True}}}
     (tmp_path / "iasp-config.yaml").write_text(json.dumps(settings), encoding="utf-8")
-    (tmp_path / "metadata.yaml").write_text("title: T\n", encoding="utf-8")
-    (tmp_path / "book-order.txt").write_text("a.md\n", encoding="utf-8")
+    (tmp_path / "build-profiles.json").write_text(
+        '{"default": {"metadata": ["metadata.yaml"]}, "annex": {"extends": "default", "metadata": []}}', encoding="utf-8"
+    )
+    (tmp_path / "metadata.yaml").write_text("title: T\nlang: en-US\n", encoding="utf-8")
+    before = sorted(tmp_path.rglob("*"))
     env = {k: v for k, v in os.environ.items() if k not in {"IASP_CONFIG_PATH", "BUILD_PROFILE"}}
     result = subprocess.run(
-        [sys.executable, "-m", "iasp_tooling.cli", "--project-root", str(tmp_path), "epub"],
+        [sys.executable, "-m", "iasp_tooling.cli", "--project-root", str(tmp_path), "--profile", "annex", "epub"],
         env=env | {"PYTHONPATH": str(Path(__file__).resolve().parents[1])}, capture_output=True, text=True,
     )
     assert result.returncode == 1
     assert "does not match the Zotero collection" in result.stdout
-    assert not (tmp_path / "hook-ran").exists()
-    assert [path.name for path in tmp_path.rglob("*") if path.is_file() and "build" in path.relative_to(tmp_path).parts] == []
+    assert sorted(tmp_path.rglob("*")) == before

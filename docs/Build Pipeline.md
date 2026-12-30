@@ -529,8 +529,8 @@ The copy of references.bib on disk has them. Add it to this commit.
 
 - Problems that were there before don't block a commit.
 - Drafts are checked too: Markdown that no profile uses yet, in a folder with files that one does. `check-citations` lists them without failing.
-- `git commit --no-verify` skips the check once. Deleting `.git/hooks/pre-commit` turns it off.
-- An existing `pre-commit` hook is left alone. The command prints the lines to add to it.
+- `git commit --no-verify` skips the check once. Deleting the marked block in `.git/hooks/pre-commit` turns it off.
+- An existing `pre-commit` hook is left alone. The command prints the block to add to it. Running it again updates only that block.
 - Standalone articles and catalog entries are not checked.
 
 #### Before a build, with Zotero

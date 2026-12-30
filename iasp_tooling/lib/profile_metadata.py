@@ -88,6 +88,23 @@ def load_metadata(paths: Iterable[Path]) -> dict[str, Any]:
     return combined
 
 
+def document_metadata(path: Path) -> dict[str, Any]:
+    """The YAML header at the top of a Markdown file; empty if it has none."""
+
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {}
+    match = re.match(r"---[ \t]*\n(?=\S)(.*?)^(?:---|\.\.\.)[ \t]*$", text, re.DOTALL | re.MULTILINE)
+    if not match:
+        return {}
+    try:
+        header = yaml.load(match.group(1), Loader=_PandocLikeLoader)
+    except yaml.YAMLError as exc:
+        raise MetadataError(f"unable to read the header of {path}: {exc}") from exc
+    return header if isinstance(header, dict) else {}
+
+
 def disclosure_fields(value: Any) -> dict[str, Any]:
     """``ai-disclosure`` as a mapping; a bare string is a statement."""
 

@@ -22,15 +22,14 @@ BIB = """\
 
 
 @pytest.fixture
-def bib(tmp_path, monkeypatch):
+def bib(tmp_path):
     path = tmp_path / "references.bib"
     path.write_text(BIB, encoding="utf-8")
-    monkeypatch.setattr(build_book, "BIBLIOGRAPHY_FILES", [path])
     return path
 
 
 def test_collects_entry_keys_and_ids_aliases(bib):
-    assert build_book.collect_bibliography_keys() == {
+    assert build_book.bibliography_file_keys(bib) == {
         "taylor1979liberty",
         "oldkey1979",
         "older:key",
@@ -71,6 +70,9 @@ def test_quoted_values_do_not_end_entries():
 
 def test_old_key_passes_and_unknown_key_fails(bib, tmp_path, monkeypatch):
     monkeypatch.setattr(build_book, "ROOT", tmp_path)
+    metadata = tmp_path / "metadata.yaml"
+    metadata.write_text(f"bibliography: {bib.name}\n", encoding="utf-8")
+    monkeypatch.setattr(build_book, "PROFILE_METADATA_FILES", [metadata])
     chapter = tmp_path / "ch.md"
     chapter.write_text("Old [@oldkey1979, p. 3], new [@taylor1979liberty].\n", encoding="utf-8")
     build_book.verify_citations([str(chapter)])

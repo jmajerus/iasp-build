@@ -1597,19 +1597,6 @@ def enable_citations(cmd: list[str]) -> None:
         cmd += ["--lua-filter", str(REFERENCES_RUNNING_HEAD_FILTER)]
 
 
-def collect_bibliography_keys() -> set[str]:
-    keys: set[str] = set()
-    for bib in BIBLIOGRAPHY_FILES:
-        if not bib.exists():
-            continue
-        try:
-            text = bib.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        keys |= bibliography_keys_from_text(text)
-    return keys
-
-
 def _csl_reference_keys(value: Any) -> set[str]:
     """Keys in a CSL list: CSL JSON, or ``references`` in YAML or metadata."""
 
@@ -1656,6 +1643,20 @@ def _metadata_bibliography_keys(metadata: dict[str, Any], profile_name: str) -> 
     return keys
 
 
+def _resolvable_keys(metadata: dict[str, Any], profile_name: str, inputs: Iterable[Path]) -> set[str]:
+    """Citation keys from the profile's metadata and from the inputs' own YAML headers."""
+
+    keys = _metadata_bibliography_keys(metadata, profile_name)
+    for path in inputs:
+        try:
+            header = profile_metadata.document_metadata(path)
+        except profile_metadata.MetadataError:
+            continue  # Pandoc reports a header it cannot read.
+        if "bibliography" in header or "references" in header:
+            keys |= _metadata_bibliography_keys({"bibliography": None, **header}, profile_name)
+    return keys
+
+
 def iter_citations(input_paths: list[str]) -> Iterator[tuple[Path, int, str, str]]:
     """Yield ``(path, line number, key, line)`` for citations outside code and link targets."""
 
@@ -1690,7 +1691,12 @@ def iter_citations(input_paths: list[str]) -> Iterator[tuple[Path, int, str, str
 
 
 def verify_citations(input_paths: list[str]) -> None:
-    bib_keys = collect_bibliography_keys()
+    name = PROFILE.name if PROFILE else "default"
+    try:
+        metadata = profile_metadata.load_metadata(PROFILE_METADATA_FILES)
+    except profile_metadata.MetadataError:
+        return  # Pandoc reads the same files next and reports the problem.
+    bib_keys = _resolvable_keys(metadata, name, map(Path, input_paths))
     if not bib_keys:
         print("-- Warning: No bibliography keys found; skipping citation validation.")
         return
@@ -1712,7 +1718,8 @@ def verify_citations(input_paths: list[str]) -> None:
         print("\n!! Missing citation keys detected:")
         for rel_path, lineno, key, context in errors:
             print(f"   - {key} → {rel_path}:{lineno} :: {context}")
-        print("\nPlease add these keys to references.bib (or fix typos) before rebuilding.")
+        files = ", ".join(_bibliography_files(metadata, name)) or "the bibliography"
+        print(f"\nPlease add these keys to {files} (or fix typos) before rebuilding.")
         sys.exit(1)
 
 
@@ -1790,8 +1797,9 @@ def find_missing_citations(profile_name: str | None = None) -> list[dict[str, An
             print(f"-- Warning: profile '{name}' was not checked: its bibliography is a web address")
             continue
 
-        known = _metadata_bibliography_keys(metadata, name)
-        paths = [path for path in _with_includes(flatten_nodes(walk_order_entries(order, ROOT))) if path.is_file()]
+        inputs = flatten_nodes(walk_order_entries(order, ROOT))
+        known = _resolvable_keys(metadata, name, map(Path, inputs))
+        paths = [path for path in _with_includes(inputs) if path.is_file()]
         add_missing(name, paths, known, files)
         used.update(paths)
         all_known |= known
@@ -3570,7 +3578,6 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(0 if zotero_check.check(ROOT, CONFIG, required=True) else 1)
 
     profile = load_build_profile(requested_profile)
-    apply_profile(profile)
 
     print(f"\n== iasp-build {__version__} ==")
     print(f"\n== Using build profile: {profile.name} ==")
@@ -3585,6 +3592,7 @@ def main(argv: list[str] | None = None) -> None:
 
     # pdf-check is read-only: bypass the build pipeline entirely
     if target == "pdf-check":
+        apply_profile(profile)
         pdf_arg = ROOT / extra[0] if extra else None
         passed = check_print_pdf(pdf_arg)
         sys.exit(0 if passed else 1)
@@ -3696,6 +3704,7 @@ def main(argv: list[str] | None = None) -> None:
     # Before anything generates files or runs the project's own scripts.
     if not zotero_check.check(ROOT, CONFIG):
         sys.exit(1)
+    apply_profile(profile)
     maybe_sync_vscode_tasks()
     apply_layout_overrides_from_config()
     run_pre_build_hooks()

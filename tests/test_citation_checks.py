@@ -157,6 +157,34 @@ def test_agrees_with_the_build_about_which_bibliography_applies(tmp_path, profil
     assert (iasp(tmp_path, "--profile", profile, "docx").returncode == 0) == passes
 
 
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc is required")
+def test_a_build_uses_the_profiles_or_the_documents_own_bibliography(tmp_path):
+    write(tmp_path, {
+        "book-order.txt": "a.md\n",
+        "a.md": "# A\n\n[@annex2003]\n",
+        "own.md": "---\nbibliography: own.json\n---\n\n# O\n\n[@own2004]\n",
+        "own-order.txt": "own.md\n",
+        "metadata.yaml": "title: T\nlang: en-US\nbibliography: references.bib\n",
+        "annex.yaml": "title: A\nlang: en-US\nbibliography: annex.json\n",
+        "annex.json": '[{"id": "annex2003", "type": "book", "title": "X"}]',
+        "own.json": '[{"id": "own2004", "type": "book", "title": "Y"}]',
+        "references.bib": bib("other2001"),
+        "build-profiles.json": json.dumps({
+            "default": {"order_file": "own-order.txt"}, "annex": {"order_file": "book-order.txt", "metadata": ["annex.yaml"]},
+        }),
+        "iasp-config.yaml": "toc:\n  enabled: false\n",
+    })
+    for profile in ("default", "annex"):
+        result = iasp(tmp_path, "--profile", profile, "docx")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert iasp(tmp_path, "check-citations", "--profile", profile).returncode == 0
+
+    write(tmp_path, {"a.md": "[@other2001]\n"})
+    result = iasp(tmp_path, "--profile", "annex", "docx")
+    assert result.returncode == 1
+    assert "Please add these keys to annex.json" in result.stdout
+
+
 # --- check-commit ------------------------------------------------------------
 
 
@@ -267,6 +295,22 @@ def test_another_hook_is_never_replaced(tmp_path):
     assert result.returncode == 1
     assert "check-commit || exit 1" in result.stdout
     assert hook.read_text(encoding="utf-8") == "#!/bin/sh\necho mine\n"
+
+
+@requires_git
+def test_installing_again_keeps_what_was_added_to_the_hook(repo):
+    hook = repo.top / ".git" / "hooks" / "pre-commit"
+    installed = hook.read_text(encoding="utf-8")
+    edited = installed.replace("#!/bin/sh\n", "#!/bin/sh\necho before\n") + "echo after\n"
+    old = edited.replace(sys.executable, "/old/python")
+    hook.write_text(old, encoding="utf-8")
+    assert old != edited
+    assert iasp(repo.root, "install-hook").returncode == 0
+    assert hook.read_text(encoding="utf-8") == edited
+
+    write(repo.root, {"chapters/one.md": BOOK["chapters/one.md"] + "\nMore.\n"})
+    ok, output = repo.commit("-a")
+    assert ok and "before" in output and "after" in output
 
 
 def test_install_hook_outside_a_repository(tmp_path):

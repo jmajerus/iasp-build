@@ -16,6 +16,7 @@ Settings, in iasp-config.yaml:
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import re
@@ -160,7 +161,7 @@ def _settings(config: dict[str, Any]) -> list[dict[str, Any]]:
         if entry.get("when_stale", "stop") not in ("stop", "warn"):
             raise SettingsError("bibliography.zotero.when_stale must be stop or warn")
         wait = entry.get("wait", DEFAULT_WAIT)
-        if isinstance(wait, bool) or not isinstance(wait, (int, float)) or wait < 0:
+        if isinstance(wait, bool) or not isinstance(wait, (int, float)) or not 0 <= wait < math.inf:
             raise SettingsError("bibliography.zotero.wait must be a number of seconds")
     return entries
 

@@ -24,7 +24,8 @@ from ..paths import TOOLING_ROOT, project_environment
 # What the citation check reads: text, order files, profiles, metadata, bibliographies.
 SUFFIXES = {".bib", ".json", ".markdown", ".md", ".txt", ".yaml", ".yml"}
 NAMES = {".order"}
-HOOK_MARK = "# Written by: iasp-build install-hook"
+HOOK_BEGIN = "# >>> iasp-build commit check >>>"
+HOOK_END = "# <<< iasp-build commit check <<<"
 
 
 class GitError(RuntimeError):
@@ -187,29 +188,32 @@ def install_hook(root: Path) -> bool:
 
     python = shlex.quote(Path(sys.executable).as_posix())
     where = '"$top"' if project == "." else f'"$top"/{shlex.quote(project)}'
-    command = f"{python} -m iasp_tooling.cli --project-root {where} check-commit"
-    hook = folder / "pre-commit"
-    if hook.exists() and HOOK_MARK not in hook.read_text(encoding="utf-8", errors="ignore"):
-        print(f"!! {hook} already exists, so it was left alone. To add the check, put these lines in it:")
-        print(f"\n   top=$(git rev-parse --show-toplevel)\n   {command} || exit 1")
-        return False
-
-    folder.mkdir(parents=True, exist_ok=True)
-    hook.write_text(
-        f"""#!/bin/sh
-{HOOK_MARK}
+    block = f"""{HOOK_BEGIN}
 # Stops a commit that cites sources its bibliography does not have.
-# To turn it off, delete this file. To skip it once: git commit --no-verify
-top=$(git rev-parse --show-toplevel) || exit 0
-if ! {python} -c 'import iasp_tooling' 2>/dev/null; then
+# To turn it off, delete this block. To skip it once: git commit --no-verify
+# "iasp-build install-hook" replaces this block and leaves the rest alone.
+if top=$(git rev-parse --show-toplevel) && {python} -c 'import iasp_tooling' 2>/dev/null; then
+  {python} -m iasp_tooling.cli --project-root {where} check-commit || exit 1
+else
   echo "-- iasp-build is not installed where this hook expects it, so citations were not checked." >&2
   echo "   Run 'iasp-build install-hook' again to fix this." >&2
-  exit 0
 fi
-exec {command}
-""",
-        encoding="utf-8", newline="\n",
-    )
-    hook.chmod(0o755)
+{HOOK_END}
+"""
+    hook = folder / "pre-commit"
+    try:
+        current = hook.read_text(encoding="utf-8") if hook.exists() else "#!/bin/sh\n" + block
+        start, end = current.find(HOOK_BEGIN), current.find(HOOK_END)
+        if not 0 <= start < end:
+            print(f"!! {hook} already exists, so it was left alone. To add the check, put this in it:\n\n{block}")
+            return False
+        updated = current[:start] + block.rstrip("\n") + current[end + len(HOOK_END):]
+        folder.mkdir(parents=True, exist_ok=True)
+        if not hook.exists() or updated != current:
+            hook.write_text(updated, encoding="utf-8", newline="\n")
+            hook.chmod(0o755)
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"!! The hook could not be installed: {exc}")
+        return False
     print(f"-- Commits in this copy of the repository are now checked for missing citations ({hook}).")
     return True
