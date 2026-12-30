@@ -1,0 +1,64 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Test",
+      "detail": "Run the whole test suite",
+      "type": "process",
+      "command": "python3",
+      "args": ["-m", "pytest"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Test: current file",
+      "detail": "Run the test file open in the editor",
+      "type": "process",
+      "command": "python3",
+      "args": ["-m", "pytest", "${file}"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Build Annex: EPUB",
+      "detail": "Build the technical annex into docs/build/annexes",
+      "type": "process",
+      "command": "python3",
+      "args": ["-m", "iasp_tooling.cli", "--project-root", "docs", "--profile", "iasp-framework", "epub"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Build Annex: PDF",
+      "detail": "Build the technical annex into docs/build/annexes",
+      "type": "process",
+      "command": "python3",
+      "args": ["-m", "iasp_tooling.cli", "--project-root", "docs", "--profile", "iasp-framework", "pdf-screen"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "Build Annex: Word",
+      "detail": "Build the technical annex into docs/build/annexes",
+      "type": "process",
+      "command": "python3",
+      "args": ["-m", "iasp_tooling.cli", "--project-root", "docs", "--profile", "iasp-framework", "docx"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "Release: dry run",
+      "detail": "Check what a patch release would ship, without starting one",
+      "type": "process",
+      "command": "python3",
+      "args": ["-m", "iasp_tooling.scripts.release", "patch", "--dry-run"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    }
+  ]
+}
