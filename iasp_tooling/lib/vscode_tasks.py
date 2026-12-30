@@ -150,6 +150,9 @@ def _auxiliary_tasks(aux: dict[str, Any]) -> List[Dict[str, Any]]:
                 args=[BUILD_SCRIPT, "articles"],
             )
         )
+    if _bool(aux.get("citation_checks"), False):
+        for label, target in (("Check citations", "check-citations"), ("Check every commit", "install-hook")):
+            tasks.append(_task_base(label=label, args=[BUILD_SCRIPT, target], use_env=False))
     if _bool(aux.get("prepare_patch"), True) and (ROOT / "scripts" / "bump_patch_version.py").is_file():
         tasks.append(
             _task_base(

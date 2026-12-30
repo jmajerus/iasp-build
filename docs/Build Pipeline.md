@@ -160,6 +160,8 @@ All build commands are wrapped in `.vscode/tasks.json`:
 | Drive sync (latest build) | — | Sync to Google Drive |
 | Prepare next patch version | — | Bump version number |
 | Toggle Build Profile | — | Switch active profile |
+| Check citations | `check-citations` | With `tasks.auxiliary.citation_checks: true` |
+| Check every commit | `install-hook` | The same setting. Run it once in each copy of the repository |
 
 ---
 
@@ -504,6 +506,59 @@ After building EPUB, `epubcheck` automatically validates the output:
 
 Set `SKIP_EPUBCHECK=1` to disable.
 
+### Citation and Bibliography Checks
+
+A build stops when a citation has no entry in the bibliography. These checks find the problem sooner. None of them changes a file in the manuscript.
+
+| Command | What it does |
+|---------|--------------|
+| `iasp-build check-citations` | Checks every profile's text, including `.include` files, against that profile's bibliography, without building. Add `--profile NAME` to check one. |
+| `iasp-build install-hook` | Makes git check each commit in this copy of the repository. Run it once in each copy. |
+| `iasp-build check-zotero` | Compares the bibliography with the Zotero collection it is exported from. |
+
+#### Before a commit
+
+It is easy to commit new text and forget the bibliography. The build doesn't notice, because the entries are in the file on disk. Once `install-hook` has been run, git runs `iasp-build check-commit` before each commit, from the command line or an editor. It reads what is being committed, not the files on disk, and stops the commit if it adds a citation that the bibliography in the same commit doesn't have:
+
+```
+!! This commit cites sources that its bibliography does not have:
+   - smith2024: chapters/one.md:12 (not in references.bib)
+
+The copy of references.bib on disk has them. Add it to this commit.
+```
+
+- Problems that were there before don't block a commit.
+- Drafts are checked too: Markdown that no profile uses yet, in a folder with files that one does. `check-citations` lists them without failing.
+- `git commit --no-verify` skips the check once. Deleting `.git/hooks/pre-commit` turns it off.
+- An existing `pre-commit` hook is left alone. The command prints the lines to add to it.
+- Standalone articles and catalog entries are not checked.
+
+#### Before a build, with Zotero
+
+[Better BibTeX](https://retorque.re/zotero-better-bibtex/exporting/auto/) can export a collection to the manuscript whenever it changes ("Keep updated"), but says nothing in the build if that export is paused or failed. Name the collection in `iasp-config.yaml` to have every build compare the two:
+
+```yaml
+bibliography:
+  zotero:
+    collection: "Manuscripts/My Book"  # name, path or key
+```
+
+If they differ, the build waits for the automatic export, then stops and lists the entries. If Zotero isn't running, as on another computer or in CI, the build prints a warning and uses the file as it is.
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `collection` | (required) | The collection's name, its path, or its key |
+| `library` | your own | A group library's name or id |
+| `file` | `references.bib` | The exported file |
+| `format` | `bibtex` | `bibtex` or `biblatex`, as the export uses |
+| `wait` | `15` | Seconds to wait for the automatic export |
+| `when_stale` | `stop` | `warn` builds anyway |
+| `url` | `http://127.0.0.1:23119` | Where Zotero listens |
+
+For more than one exported file, make `zotero` a list. Set `SKIP_ZOTERO_CHECK=1` to build once without the check.
+
+Web addresses, DOIs, journal names, notes and file links are not compared, because they depend on each export's settings. The build never writes the file for the same reason: a direct export can lack fields that the automatic one includes.
+
 ### PDF Optimization
 
 **Enabled by default.** PDFs are automatically linearized after generation to ensure compatibility with Adobe Document Cloud (used by Google Drive) and other online viewers.
@@ -562,7 +617,7 @@ python3 iasp_tooling/scripts/optimize_pdf.py build/articles/*.pdf
 |------|---------|
 | `book-order.txt` | Document ordering |
 | `metadata.yaml` | Publication metadata |
-| `iasp-config.yaml` | Layout, TOC, Drive sync settings |
+| `iasp-config.yaml` | Layout, TOC, Zotero, Drive sync settings |
 | `build-profiles.json` | Named build profiles |
 
 ---

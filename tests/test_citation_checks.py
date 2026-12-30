@@ -1,0 +1,248 @@
+"""check-citations, check-commit and its git hook."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from iasp_tooling import build_book
+from iasp_tooling.lib import commit_check
+
+CHECKOUT = Path(__file__).resolve().parents[1]
+ENV = {
+    key: value
+    for key, value in os.environ.items()
+    if not key.startswith("GIT_") and key not in {"IASP_CONFIG_PATH", "IASP_PROJECT_ROOT", "BUILD_PROFILE"}
+} | {"PYTHONPATH": str(CHECKOUT), "PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+requires_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is required")
+
+
+def bib(*keys: str) -> str:
+    return "".join(f"@book{{{key},\n  title = {{T}}\n}}\n\n" for key in keys)
+
+
+def write(root: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+BOOK = {
+    "book-order.txt": "chapters/one.md\n",
+    "metadata.yaml": "title: T\nbibliography: references.bib\n",
+    "chapters/one.md": '# One\n\nText [@smith2001].\n\n::: {.include path="fragments/part.md"}\n:::\n',
+    "fragments/part.md": "Included text [@jones2002].\n",
+    "references.bib": bib("smith2001", "jones2002"),
+}
+
+
+def iasp(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "iasp_tooling.cli", "--project-root", str(root), *args],
+        env=ENV, cwd=root, capture_output=True, text=True,
+    )
+
+
+# --- Reading citations -------------------------------------------------------
+
+
+KEYS = {
+    "Says @smith2004.": ["smith2004"],
+    "See [@a.b2020; -@c:d-e, p. 3].": ["a.b2020", "c:d-e"],
+    "@10.1000/abc, then @foo--bar and @_x": ["10.1000/abc", "foo", "_x"],
+    "mail me@x.com or \\@name": [],
+    "`@code` and ``a ` @code`` but @yes": ["yes"],
+    "[t](https://x.org/@name) <https://x.org/@name> @yes": ["yes"],
+    "[ref]: https://x.org/@name": [],
+    "https://x.org/@name": ["name"],
+}
+
+
+@pytest.mark.parametrize(("text", "keys"), KEYS.items())
+def test_citation_keys_are_read_as_pandoc_reads_them(tmp_path, text, keys):
+    path = tmp_path / "a.md"
+    path.write_text(text, encoding="utf-8")
+    assert [key for _path, _line, key, _text in build_book.iter_citations([str(path)])] == keys
+
+    if shutil.which("pandoc"):
+        result = subprocess.run(["pandoc", "-f", "markdown", "-t", "json"], input=text, capture_output=True, text=True, check=True)
+        found: list[str] = []
+
+        def walk(node):
+            if isinstance(node, dict):
+                if node.get("t") == "Cite":
+                    found.extend(item["citationId"] for item in node["c"][0])
+                node = list(node.values())
+            if isinstance(node, list):
+                for item in node:
+                    walk(item)
+
+        walk(json.loads(result.stdout))
+        assert found == keys
+
+
+# --- check-citations ---------------------------------------------------------
+
+
+def test_reports_included_files_and_writes_nothing(tmp_path):
+    write(tmp_path, BOOK | {"references.bib": bib("smith2001")})
+    before = sorted(tmp_path.rglob("*"))
+    result = iasp(tmp_path, "check-citations")
+    assert result.returncode == 1
+    assert "jones2002: fragments/part.md:1 (not in references.bib)" in result.stdout
+    assert "smith2001" not in result.stdout
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_each_profile_uses_its_own_bibliography(tmp_path):
+    write(tmp_path, BOOK | {
+        "build-profiles.json": json.dumps({
+            "default": {"metadata": ["metadata.yaml"]},
+            "annex": {"order_file": "annex-order.txt", "metadata": ["annex.yaml"]},
+        }),
+        "annex-order.txt": "annex/a.md\n",
+        "annex.yaml": "title: A\nbibliography: [annex.json]\n",
+        "annex.json": '[{"id": "only2003", "type": "book"}]',
+        "annex/a.md": "[@only2003; @smith2001]\n",
+    })
+    result = iasp(tmp_path, "check-citations")
+    assert result.returncode == 1
+    assert "smith2001: annex/a.md:1 (not in annex.json)" in result.stdout
+    assert "only2003" not in result.stdout
+    assert iasp(tmp_path, "check-citations", "--profile", "default").returncode == 0
+
+
+def test_drafts_are_listed_without_failing_and_notes_are_left_alone(tmp_path):
+    write(tmp_path, BOOK | {
+        "chapters/draft.md": "[@new2004]\n", "README.md": "Ask @someone.\n", "docs/notes.md": "[@idea2005]\n",
+    })
+    result = iasp(tmp_path, "check-citations")
+    assert result.returncode == 0
+    assert "new2004: chapters/draft.md:1" in result.stdout
+    assert "someone" not in result.stdout and "idea2005" not in result.stdout
+
+
+def test_a_project_without_a_bibliography_passes(tmp_path):
+    write(tmp_path, {"book-order.txt": "a.md\n", "metadata.yaml": "title: T\n", "a.md": "Hi @name\n"})
+    assert iasp(tmp_path, "check-citations").returncode == 0
+
+
+# --- check-commit ------------------------------------------------------------
+
+
+def test_only_new_problems_count_and_moves_do_not():
+    def item(key, path):
+        return {"profile": "default", "key": key, "path": path, "line": 1, "bibliography": ["references.bib"]}
+
+    old = [item("a", "one.md")]
+    assert commit_check.added(old, old) == []
+    assert commit_check.added(old, [item("a", "moved.md")]) == []
+    assert commit_check.added(old, [*old, item("a", "two.md")]) == [item("a", "two.md")]
+    assert commit_check.added(old, [*old, item("b", "one.md")]) == [item("b", "one.md")]
+
+
+class Repo:
+    def __init__(self, top: Path, project: str = "."):
+        self.top, self.root = top, top / project
+        write(self.root, BOOK)
+        self.git("init", "-q")
+        self.git("config", "user.name", "T")
+        self.git("config", "user.email", "t@example.com")
+
+    def git(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["git", *args], cwd=self.top, env=ENV, capture_output=True, text=True)
+
+    def commit(self, *args: str) -> tuple[bool, str]:
+        result = self.git("commit", "-m", "x", *args)
+        return result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.fixture(params=[".", "my book"])
+def repo(tmp_path, request):
+    """A manuscript with the hook on, at the top of a repository or in a folder of it."""
+
+    repo = Repo(tmp_path / "repo", request.param)
+    result = iasp(repo.root, "install-hook")
+    assert result.returncode == 0, result.stdout + result.stderr
+    repo.git("add", ".")
+    ok, output = repo.commit()
+    assert ok, output
+    return repo
+
+
+@requires_git
+def test_text_committed_without_its_bibliography_is_stopped(repo):
+    write(repo.root, {"fragments/part.md": "New [@new2004].\n", "references.bib": bib("smith2001", "jones2002", "new2004")})
+    repo.git("add", str(repo.root / "fragments"))
+    ok, output = repo.commit()
+    assert not ok
+    assert "new2004: fragments/part.md:1" in output
+    assert "The copy of references.bib on disk has them. Add it to this commit." in output
+
+    ok, output = repo.commit("-a")  # git gives the hook a temporary index here
+    assert ok, output
+
+
+@requires_git
+def test_removing_an_entry_that_unchanged_text_cites_is_stopped(repo):
+    write(repo.root, {"references.bib": bib("smith2001")})
+    ok, output = repo.commit("-a")
+    assert not ok
+    assert "jones2002" in output and "Add the sources to the bibliography, or fix the keys." in output
+
+
+@requires_git
+def test_an_older_problem_does_not_block_later_commits(repo):
+    write(repo.root, {"fragments/part.md": "Bad [@nosuch2000].\n"})
+    assert repo.commit("-a", "--no-verify")[0]
+    write(repo.root, {"chapters/one.md": BOOK["chapters/one.md"] + "\nMore.\n"})
+    ok, output = repo.commit("-a")
+    assert ok, output
+
+
+@requires_git
+def test_an_ignored_bibliography_is_skipped_with_a_note(repo):
+    repo.git("rm", "-q", "--cached", str(repo.root / "references.bib"))
+    write(repo.root, {".gitignore": "references.bib\n"})
+    repo.git("add", ".")
+    ok, output = repo.commit()
+    assert ok and "were not checked: git ignores the file" in output
+
+
+@requires_git
+def test_the_hook_steps_aside_when_iasp_build_is_gone(repo):
+    write(repo.root, {"fragments/part.md": "Bad [@nosuch2000].\n"})
+    result = subprocess.run(
+        ["git", "commit", "-am", "x"], cwd=repo.top, env=ENV | {"PYTHONPATH": "", "PYTHONNOUSERSITE": "1"},
+        capture_output=True, text=True,
+    )
+    probe = subprocess.run([sys.executable, "-c", "import iasp_tooling"], env=ENV | {"PYTHONPATH": ""}, cwd=repo.top, capture_output=True)
+    if probe.returncode == 0:
+        pytest.skip("iasp-build is installed for this Python")
+    assert result.returncode == 0
+    assert "citations were not checked" in result.stderr
+
+
+@requires_git
+def test_another_hook_is_never_replaced(tmp_path):
+    repo = Repo(tmp_path)
+    hook = repo.top / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\necho mine\n", encoding="utf-8")
+    result = iasp(repo.root, "install-hook")
+    assert result.returncode == 1
+    assert "check-commit || exit 1" in result.stdout
+    assert hook.read_text(encoding="utf-8") == "#!/bin/sh\necho mine\n"
+
+
+def test_install_hook_outside_a_repository(tmp_path):
+    result = iasp(tmp_path, "install-hook")
+    assert result.returncode == 1 and "could not be installed" in result.stdout

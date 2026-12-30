@@ -1,0 +1,159 @@
+"""The bibliography is compared with a Zotero collection, never written."""
+
+from __future__ import annotations
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from iasp_tooling.lib import zotero_check
+
+EXPORT = """\
+@book{smith2001,
+  title = {One},
+  year = 2001,
+  journal = {J. Long Name}
+}
+
+@book{jones2002,
+  title = {Two},
+  ids = {oldjones}
+}
+"""
+# The same entries as an automatic export with its own settings writes them.
+FILE = EXPORT.replace("journal = {J. Long Name}", "journal = {J. L. N.},\n  url = {https://x.org}")
+COLLECTIONS = [
+    {"key": "AAAA1111", "name": "Books", "parentCollection": False},
+    {"key": "BBBB2222", "name": "Mine", "parentCollection": "AAAA1111"},
+    {"key": "CCCC3333", "name": "Drafts", "parentCollection": "AAAA1111"},
+    {"key": "DDDD4444", "name": "Drafts", "parentCollection": "BBBB2222"},
+]
+
+
+@pytest.fixture
+def zotero(monkeypatch):
+    """A stand-in for Zotero with Better BibTeX. ``empty`` answers come first."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def answer(self, text):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(text.encode())
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.answer(json.dumps({"result": [{"id": 1, "name": "My Library", "collections": COLLECTIONS},
+                                               {"id": 7, "name": "Team", "collections": []}]}))
+
+        def do_GET(self):
+            server.requests.append(self.path)
+            if server.empty:
+                server.empty -= 1
+                return self.answer("")
+            self.answer(server.export)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    server.requests, server.empty, server.export = [], 0, EXPORT
+    server.url = f"http://127.0.0.1:{server.server_port}"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(zotero_check.time, "sleep", lambda seconds: None)
+    monkeypatch.delenv(zotero_check.SKIP_ENV, raising=False)
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def config(server, **settings):
+    return {"bibliography": {"zotero": {"collection": "Books/Mine", "url": server.url, **settings}}}
+
+
+def check(root, settings, **kwargs):
+    return zotero_check.check(root, settings, sleep=kwargs.pop("sleep", lambda seconds: None), **kwargs)
+
+
+def test_export_settings_are_not_differences(zotero, tmp_path, capsys):
+    (tmp_path / "references.bib").write_text(FILE, encoding="utf-8")
+    assert check(tmp_path, config(zotero))
+    assert "matches the Zotero collection Books/Mine (2 entries)" in capsys.readouterr().out
+    assert zotero.requests == ["/better-bibtex/export/collection?/1/BBBB2222.bibtex"]
+
+
+def test_an_old_file_stops_the_build_and_is_not_changed(zotero, tmp_path, capsys):
+    path = tmp_path / "references.bib"
+    old = "@book{smith2001, title = {Old}, year = 2001}\n@book{gone1999, title = {G}}\n"
+    path.write_text(old, encoding="utf-8")
+    assert not check(tmp_path, config(zotero))
+    output = capsys.readouterr().out
+    assert "only in Zotero: jones2002" in output
+    assert "only in references.bib: gone1999" in output
+    assert "different: smith2001 (title)" in output
+    assert path.read_text(encoding="utf-8") == old
+
+
+def test_waits_for_the_automatic_export(zotero, tmp_path):
+    path = tmp_path / "references.bib"
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 3:
+            path.write_text(FILE, encoding="utf-8")
+
+    assert check(tmp_path, config(zotero), sleep=sleep)
+    assert len(waits) == 3
+
+
+def test_when_stale_can_be_a_warning(zotero, tmp_path, capsys):
+    assert check(tmp_path, config(zotero, when_stale="warn", wait=0))
+    assert "-- Warning: references.bib does not match" in capsys.readouterr().out
+
+
+def test_an_empty_answer_is_asked_again(zotero, tmp_path):
+    (tmp_path / "references.bib").write_text(FILE, encoding="utf-8")
+    zotero.empty = 2
+    assert check(tmp_path, config(zotero), required=True)
+
+
+def test_an_export_that_stays_empty_is_not_a_difference(zotero, tmp_path, capsys):
+    (tmp_path / "references.bib").write_text(FILE, encoding="utf-8")
+    zotero.empty = 99
+    assert check(tmp_path, config(zotero))
+    assert "was not compared with Zotero: Zotero returned an empty export" in capsys.readouterr().out
+
+
+def test_zotero_not_running_warns_unless_only_checking(tmp_path, capsys):
+    settings = {"bibliography": {"zotero": {"collection": "Mine", "url": "http://127.0.0.1:9"}}}
+    assert check(tmp_path, settings)
+    assert "-- Warning: references.bib was not compared with Zotero: Zotero is not running" in capsys.readouterr().out
+    assert not check(tmp_path, settings, required=True)
+
+
+@pytest.mark.parametrize("name", ["Mine", "Books/Mine", "BBBB2222"])
+def test_a_collection_can_be_a_name_path_or_key(zotero, name):
+    assert zotero_check._find_collection(zotero.url, None, name) == (1, "BBBB2222", "Books/Mine")
+
+
+@pytest.mark.parametrize(("settings", "message"), [
+    ({"collection": "Drafts"}, "several Zotero collections match"),
+    ({"collection": "Nope"}, "no collection 'Nope'"),
+    ({"library": "Other"}, "no library 'Other'"),
+    ({"colection": "x"}, "unknown settings: colection"),
+    ({"when_stale": "maybe"}, "when_stale must be"),
+    ({"wait": "soon"}, "wait must be"),
+])
+def test_wrong_settings_stop_the_build(zotero, tmp_path, capsys, settings, message):
+    assert not check(tmp_path, config(zotero, **settings))
+    assert message in capsys.readouterr().out
+
+
+def test_off_unless_set_and_can_be_skipped(tmp_path, monkeypatch, capsys):
+    assert check(tmp_path, {})
+    assert not check(tmp_path, {}, required=True)
+    monkeypatch.setenv(zotero_check.SKIP_ENV, "1")
+    assert check(tmp_path, {"bibliography": {"zotero": {"collection": "Mine", "url": "http://127.0.0.1:9"}}})
+    assert "not compared" not in capsys.readouterr().out
