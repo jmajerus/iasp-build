@@ -33,6 +33,7 @@ class Setup:
     def __init__(self, tmp_path: Path):
         self.origin, self.checkout = tmp_path / "origin.git", tmp_path / "checkout"
         self.gh_log, self.served = tmp_path / "gh.log", tmp_path / "served.json"
+        self.official = tmp_path / "official.txt"
         self.url = self.served.as_uri()
 
     def commits(self) -> list[str]:
@@ -59,13 +60,21 @@ def repo(tmp_path, monkeypatch) -> Setup:
     table = setup.checkout / release.TABLE_PATH
     table.parent.mkdir(parents=True)
     table.write_text(json.dumps(_table(TODAY - timedelta(days=30), 5)), encoding="utf-8")
+    cases = setup.checkout / release.CASES_PATH
+    cases.mkdir(parents=True)
+    for name in ("MANIFEST.json", "kind.json", "table.json"):
+        (cases / name).write_text(name, encoding="utf-8")
+    setup.official.write_text(
+        "".join(f"{_git(cases, 'hash-object', name)} {name}\n" for name in ("kind.json", "table.json")) + "0123 stamp.json\n",
+        encoding="utf-8",
+    )
     _git(setup.checkout, "add", "-A")
     _git(setup.checkout, "commit", "-q", "-m", "Start")
     _git(setup.checkout, "push", "-q", "origin", "main")
 
     gh = tmp_path / "bin" / "gh"
     gh.parent.mkdir()
-    gh.write_text(f'#!/bin/sh\necho "$@" >> "{setup.gh_log}"\n', encoding="utf-8")
+    gh.write_text(f'#!/bin/sh\necho "$@" >> "{setup.gh_log}"\n[ "$1" != api ] || cat "{setup.official}"\n', encoding="utf-8")
     gh.chmod(0o755)
     monkeypatch.setenv("PATH", f"{gh.parent}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(release, "ROOT", setup.checkout)
@@ -119,6 +128,27 @@ def test_a_bad_table_commits_and_starts_nothing(repo, served, message):
         release.main(["patch", "--table-url", repo.url])
     assert repo.commits() == ["Start"] and repo.started() == []
     assert repo.worktrees() == 1
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda text: text.replace(text[:40], "0" * 40), "differ from provenance-mcp's: kind.json\\."),
+    (lambda text: text + "0123 new.json\n", "differ from provenance-mcp's: new.json\\."),
+    (lambda text: "".join(text.splitlines(True)[1:]), "differ from provenance-mcp's: kind.json\\."),
+    (lambda text: "", "lists no test cases"),
+    (None, "gh api .* failed"),
+], ids=["changed", "added", "removed", "empty", "unreachable"])
+def test_outdated_provenance_test_cases_commit_and_start_nothing(repo, change, message):
+    repo.served.write_text(json.dumps(_table()), encoding="utf-8")
+    if change:
+        repo.official.write_text(change(repo.official.read_text()), encoding="utf-8")
+    else:
+        repo.official.unlink()
+    # What counts is main on GitHub, not the files in the checkout.
+    (repo.checkout / release.CASES_PATH / "kind.json").write_text("being updated", encoding="utf-8")
+    for options in (["--dry-run"], []):
+        with pytest.raises(SystemExit, match=message):
+            release.main(["patch", "--table-url", repo.url, *options])
+    assert repo.commits() == ["Start"] and repo.started() == []
 
 
 def test_a_refused_push_starts_no_release(repo):

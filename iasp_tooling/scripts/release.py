@@ -7,9 +7,11 @@ People who don't run provenance-mcp use the match table saved in the package,
 so it has to be current when a release is made. GitHub can't reach the
 service, so this command does that part from here:
 
-1. downloads the table from provenance-mcp and checks it;
-2. commits it to main on GitHub, if it changed;
-3. starts the Release workflow, which tests, bumps the version and publishes.
+1. checks that main's copy of the provenance rules' test cases is the same as
+   provenance-mcp's on GitHub, so an outdated copy of the rules isn't released;
+2. downloads the table from provenance-mcp and checks it;
+3. commits it to main on GitHub, if it changed;
+4. starts the Release workflow, which tests, bumps the version and publishes.
 
 Your checkout isn't touched: the commit is made in a temporary worktree of
 origin/main. If a step fails, the later ones don't run, and the command can be
@@ -32,10 +34,12 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .vendor_provenance_conformance import TABLE_TARGET, TABLE_URL, _check_table
+from .vendor_provenance_conformance import SKIP, TABLE_TARGET, TABLE_URL, TARGET, _check_table
 
 ROOT = Path(__file__).resolve().parents[2]
 TABLE_PATH = TABLE_TARGET.relative_to(ROOT)
+CASES_PATH = TARGET.relative_to(ROOT)
+OFFICIAL_CASES = "repos/jmajerus/provenance-mcp/contents/conformance"
 MAX_AGE_DAYS = 7
 
 
@@ -113,6 +117,33 @@ def _run(*command: str, cwd: Path | None = None) -> str:
     return result.stdout.strip()
 
 
+def check_cases() -> None:
+    """Refuse to release when the rules' test cases on origin/main differ from provenance-mcp's.
+
+    The test suite runs the saved cases against iasp-build's copy of the rules,
+    so it can't notice that the official ones have changed. Both sides are
+    compared by git's hash of each file.
+    """
+
+    listing = _run("gh", "api", OFFICIAL_CASES, "--jq", '.[] | select(.type == "file") | .sha + " " + .name')
+    official = {name: sha for sha, name in (line.split(" ", 1) for line in listing.splitlines()) if name not in SKIP}
+    if not official:
+        raise SystemExit("provenance-mcp lists no test cases for the provenance rules on GitHub.")
+    saved = {}
+    for line in _run("git", "ls-tree", "origin/main", f"{CASES_PATH.as_posix()}/").splitlines():
+        details, path = line.split("\t", 1)
+        saved[Path(path).name] = details.split()[2]
+    saved.pop("MANIFEST.json", None)
+    changed = sorted(name for name in official.keys() | saved.keys() if official.get(name) != saved.get(name))
+    if changed:
+        raise SystemExit(
+            f"The provenance rules' test cases on main differ from provenance-mcp's: {', '.join(changed)}.\n"
+            "Run 'python3 -m iasp_tooling.scripts.vendor_provenance_conformance /path/to/provenance-mcp' and the tests, "
+            "fix iasp_tooling/provenance/match.py if any fail, and push that to main first."
+        )
+    print("Provenance rules: the test cases are the same as provenance-mcp's.")
+
+
 def _commit_table(data: bytes, new: dict[str, Any], url_checked: str, dry_run: bool) -> None:
     """Check ``data`` against the table on origin/main and, unless it's a dry run, commit it there."""
 
@@ -144,6 +175,7 @@ def start_release(bump: str, table_url: str, dry_run: bool = False) -> None:
         raise SystemExit("Run this from an iasp-build checkout, not an installed package.")
     _run("gh", "auth", "status")
     _run("git", "fetch", "origin", "main")
+    check_cases()
     data = download(table_url)
     _commit_table(data, _check_table(data, table_url), table_url, dry_run)
     if dry_run:
@@ -157,7 +189,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("action", choices=["patch", "minor", "major", "check"],
                         help="the version part to increase, or 'check' to test only the saved table's age")
-    parser.add_argument("--dry-run", action="store_true", help="download and check the table, but commit and start nothing")
+    parser.add_argument("--dry-run", action="store_true", help="check the test cases and the table, but commit and start nothing")
     parser.add_argument("--table-url", default=TABLE_URL, help=f"match table to download (default: {TABLE_URL})")
     args = parser.parse_args(argv)
 

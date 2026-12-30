@@ -72,7 +72,7 @@ Releases are published by the [Release workflow](.github/workflows/release.yml).
 python3 -m iasp_tooling.scripts.release patch
 ```
 
-It downloads the current match table, which people without provenance-mcp depend on, commits it to `main` if it changed, and starts the workflow. Your checkout isn't changed. Add `--dry-run` to see what it would ship without starting anything. It needs the [GitHub CLI](https://cli.github.com/), signed in.
+It downloads the current match table, which people without provenance-mcp depend on, commits it to `main` if it changed, and starts the workflow. It stops first if the provenance rules' test cases on `main` differ from provenance-mcp's, because iasp-build's own copy of the rules may then be outdated. Your checkout isn't changed. Add `--dry-run` to see what it would ship without starting anything. It needs the [GitHub CLI](https://cli.github.com/), signed in.
 
 The workflow bumps the version in `pyproject.toml`, runs the tests, commits `Release X.Y.Z` to `main`, uploads the wheel and sdist to PyPI, and publishes a GitHub Release tagged `vX.Y.Z` with the same files.
 
