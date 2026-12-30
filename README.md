@@ -66,7 +66,17 @@ CI runs the tests on every pull request and on each push to `main`.
 
 ## Releasing
 
-Releases are published by the [Release workflow](.github/workflows/release.yml). To cut one, go to **Actions → Release → Run workflow** and choose `patch`, `minor` or `major`. The workflow bumps the version in `pyproject.toml`, runs the tests, commits `Release X.Y.Z` to `main`, uploads the wheel and sdist to PyPI, and publishes a GitHub Release tagged `vX.Y.Z` with the same files. If you bump the version yourself in a pull request, merging it to `main` starts the same release.
+Releases are published by the [Release workflow](.github/workflows/release.yml). To cut one, run this from a checkout on a network with provenance-mcp, with `patch`, `minor` or `major`:
+
+```bash
+python3 -m iasp_tooling.scripts.release patch
+```
+
+It downloads the current match table, which people without provenance-mcp depend on, commits it to `main` if it changed, and starts the workflow. Your checkout isn't changed. Add `--dry-run` to see what it would ship without starting anything. It needs the [GitHub CLI](https://cli.github.com/), signed in.
+
+The workflow bumps the version in `pyproject.toml`, runs the tests, commits `Release X.Y.Z` to `main`, uploads the wheel and sdist to PyPI, and publishes a GitHub Release tagged `vX.Y.Z` with the same files.
+
+You can also start it from **Actions → Release → Run workflow**. It then stops if the saved match table is more than a week old, unless you tick `old-table`. If you bump the version yourself in a pull request, merging it to `main` starts the same release, with only a warning about an old table.
 
 While the version is `0.x`, use `patch` for fixes and features that existing manuscripts can build with unchanged, and `minor` for changes that need manuscripts to be updated. Manuscripts that pin `~=0.1.4` pick up patch releases automatically and need an edit to move to `0.2`.
 
