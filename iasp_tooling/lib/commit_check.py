@@ -50,8 +50,8 @@ def _relevant(path: str) -> bool:
     return Path(path).suffix.lower() in SUFFIXES or Path(path).name in NAMES
 
 
-def _missing_in(index: Path, top: Path, project: Path, folder: Path) -> list[dict[str, Any]]:
-    """Missing citations in the files that ``index`` holds, written out to ``folder``."""
+def _report_on(index: Path, top: Path, project: Path, folder: Path) -> dict[str, Any]:
+    """check-citations' report on the files that ``index`` holds, written out to ``folder``."""
 
     listed = _git(top, "ls-files", "-z", "--", project.as_posix(), index=index)
     files = [name for name in listed.split("\0") if name and _relevant(name)]
@@ -72,25 +72,29 @@ def _missing_in(index: Path, top: Path, project: Path, folder: Path) -> list[dic
         raise GitError(f"the citation check failed:\n{result.stdout}{result.stderr}") from None
 
 
-def _places(missing: Iterable[dict[str, Any]]) -> dict[tuple[str | None, str], set[str]]:
-    """The files that cite each missing key, by profile: each has its own bibliography."""
-
-    places: dict[tuple[str | None, str], set[str]] = {}
-    for item in missing:
-        places.setdefault((item["profile"], item["key"]), set()).add(item["path"])
-    return places
-
-
 def added(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The results in ``after`` that are new, not counting files that only moved."""
+    """The results in ``after`` that are new.
 
-    old, new = _places(before), _places(after)
+    A citation that moved to another file is not: its line is the same, and the
+    file it was in no longer cites that key. Profiles are compared one by one,
+    since each has its own bibliography.
+    """
 
-    def is_new(item: dict[str, Any]) -> bool:
-        cited = item["profile"], item["key"]
-        return item["path"] not in old.get(cited, ()) and len(new[cited]) > len(old.get(cited, ()))
+    def place(item: dict[str, Any]) -> tuple[str | None, str, str]:
+        return item["profile"], item["key"], item["path"]
 
-    return [item for item in after if is_new(item)]
+    old, new = {place(item) for item in before}, {place(item) for item in after}
+    gone = [(item["profile"], item["key"], item["text"]) for item in before if place(item) not in new]
+    result = []
+    for item in after:
+        moved = item["profile"], item["key"], item["text"]
+        if place(item) in old:
+            continue
+        if moved in gone:
+            gone.remove(moved)
+        else:
+            result.append(item)
+    return result
 
 
 def describe(missing: Iterable[dict[str, Any]]) -> list[str]:
@@ -125,11 +129,15 @@ def check(root: Path, read_keys: Callable[[Path], set[str]]) -> bool:
 
         with tempfile.TemporaryDirectory(prefix="iasp-commit-") as temp:
             folder = Path(temp).resolve()
-            after = _missing_in(index, top, project, folder / "after")
+            report = _report_on(index, top, project, folder / "after")
+            after, broken = report["missing"], report["broken"]
             before: list[dict[str, Any]] = []
-            if after and has_head:
+            newly_broken: list[str] = []
+            if (after or broken) and has_head:
                 _git(top, "read-tree", "HEAD", index=folder / "index")
-                before = _missing_in(folder / "index", top, project, folder / "before")
+                old = _report_on(folder / "index", top, project, folder / "before")
+                before = old["missing"]
+                newly_broken = [name for name in broken if name not in old["broken"]]
 
         ignored = _ignored(root, {name for item in after for name in item["bibliography"]})
     except (GitError, ValueError) as exc:
@@ -137,13 +145,22 @@ def check(root: Path, read_keys: Callable[[Path], set[str]]) -> bool:
         print("   To commit without the check: git commit --no-verify")
         return False
 
+    for text in [*report["skipped"], *(text for name, text in broken.items() if name not in newly_broken)]:
+        print(f"-- Citations: {text}")
+    if newly_broken:
+        print("!! With this commit, some citations can no longer be checked:")
+        for name in newly_broken:
+            print(f"   - {broken[name]}")
+        print("\nFix the file, or add it to this commit if it was left out.")
     if ignored:
         print(f"-- Citations that use {', '.join(sorted(ignored))} were not checked: git ignores the file.")
         after = [item for item in after if not ignored & set(item["bibliography"])]
 
     new = added(before, after)
     if not new:
-        return True
+        if newly_broken:
+            print("To commit anyway: git commit --no-verify")
+        return not newly_broken
 
     print("!! This commit cites sources that its bibliography does not have:")
     for text in describe(new):

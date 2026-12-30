@@ -121,6 +121,49 @@ def test_each_profile_uses_its_own_bibliography(tmp_path):
     assert iasp(tmp_path, "check-citations", "--profile", "default").returncode == 0
 
 
+@pytest.mark.parametrize("directive", [
+    '{.include path="parts/p.md"}', "{.include src='parts/p.md'}", "{.include file=parts/p.md}",
+    '{.include dir="parts"}', '{.include data-dir="parts/" separator="none"}', '{.include path="parts" mode="dir"}',
+    '{.include\n  dir="parts"}', '{.include paths="other.md, parts/p.md"}', '{.include list-file="list.txt"}',
+])
+def test_every_form_of_include_is_followed(tmp_path, directive):
+    write(tmp_path, BOOK | {
+        "chapters/one.md": f"# One\n\n::: {directive}\n:::\n", "other.md": "x\n", "list.txt": "# Parts\nparts/p.md\n",
+        "parts/p.md": "[@gone2000]\n", "iasp-config.yaml": "toc:\n  enabled: false\n",
+    })
+    result = iasp(tmp_path, "check-citations")
+    assert result.returncode == 1 and "gone2000: parts/p.md:1" in result.stdout
+    # A build with a folder in path= stops earlier, in generate_order_snapshot.py.
+    if shutil.which("pandoc") and 'path="parts"' not in directive:
+        assert "gone2000" in (build := iasp(tmp_path, "docx")).stdout + build.stderr
+
+
+@pytest.mark.parametrize("directive", ['{.include .code file="parts/p.md"}', '{.include path="parts/p.md" mode="literal"}'])
+def test_files_included_as_code_have_no_citations(tmp_path, directive):
+    write(tmp_path, BOOK | {"chapters/one.md": f"::: {directive}\n:::\n", "parts/p.md": "[@gone2000]\n"})
+    assert iasp(tmp_path, "check-citations").returncode == 0
+
+
+@pytest.mark.parametrize(("files", "reason"), [
+    ({"book-order.txt": None}, "Profile 'default' was not checked: there is no order file book-order.txt"),
+    ({"metadata.yaml": "title: [T\n"}, "Profile 'default' was not checked: unable to read metadata from metadata.yaml"),
+    ({"chapters/one.md": "---\ntitle: [T\n---\n"}, "unable to read the header of chapters/one.md"),
+    ({"build-profiles.json": "{"}, "No profile in build-profiles.json was checked"),
+])
+def test_a_profile_that_cannot_be_read_fails_the_check(tmp_path, files, reason):
+    write(tmp_path, {name: text for name, text in (BOOK | files).items() if text is not None})
+    result = iasp(tmp_path, "check-citations")
+    assert result.returncode == 1
+    assert reason in result.stdout and "Every citation is in" not in result.stdout
+
+
+def test_a_bibliography_on_the_web_is_mentioned_without_failing(tmp_path):
+    write(tmp_path, BOOK | {"metadata.yaml": "bibliography: https://x.org/a.bib\n"})
+    result = iasp(tmp_path, "check-citations")
+    assert result.returncode == 0
+    assert "its bibliography is a web address" in result.stdout and "Every citation is in" not in result.stdout
+
+
 def test_drafts_are_listed_without_failing_and_notes_are_left_alone(tmp_path):
     write(tmp_path, BOOK | {
         "chapters/draft.md": "[@new2004]\n", "README.md": "Ask @someone.\n", "docs/notes.md": "[@idea2005]\n",
@@ -185,18 +228,48 @@ def test_a_build_uses_the_profiles_or_the_documents_own_bibliography(tmp_path):
     assert "Please add these keys to annex.json" in result.stdout
 
 
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc is required")
+@pytest.mark.parametrize(("profile", "bibliography", "key"), [
+    # The last header's bibliography replaces the profile's, for every input.
+    ("default", "bibliography: references.bib\n", "last2003"),
+    ("annex", "bibliography: references.bib\n", "last2003"),
+    # The builder passes references.bib on the command line, which outranks headers.
+    ("annex", "", "smith2001"),
+])
+def test_agrees_with_the_build_when_documents_name_a_bibliography(tmp_path, profile, bibliography, key):
+    for cited in ("smith2001", "first2002", "last2003"):
+        root = tmp_path / cited
+        write(root, {
+            "book-order.txt": "a.md\nb.md\nc.md\n",
+            "a.md": f"# A\n\n[@{cited}]\n",
+            "b.md": "---\nbibliography: first.bib\n---\n\n# B\n",
+            "c.md": "---\nbibliography: last.bib\n---\n\n# C\n",
+            "metadata.yaml": f"title: T\nlang: en-US\n{bibliography}",
+            "references.bib": bib("smith2001"), "first.bib": bib("first2002"), "last.bib": bib("last2003"),
+            "build-profiles.json": PROFILES,
+            "iasp-config.yaml": "toc:\n  enabled: false\n",
+        })
+        check, build = iasp(root, "check-citations", "--profile", profile), iasp(root, "--profile", profile, "docx")
+        assert (check.returncode == 0) == (build.returncode == 0) == (cited == key), check.stdout + build.stdout + build.stderr
+
+
 # --- check-commit ------------------------------------------------------------
 
 
 def test_only_new_problems_count_and_moves_do_not():
-    def item(key, path):
-        return {"profile": "default", "key": key, "path": path, "line": 1, "bibliography": ["references.bib"]}
+    def item(key, path, text="Text."):
+        return {"profile": "default", "key": key, "path": path, "line": 1, "text": text, "bibliography": ["references.bib"]}
 
     old = [item("a", "one.md")]
     assert commit_check.added(old, old) == []
     assert commit_check.added(old, [item("a", "moved.md")]) == []
     assert commit_check.added(old, [*old, item("a", "two.md")]) == [item("a", "two.md")]
     assert commit_check.added(old, [*old, item("b", "one.md")]) == [item("b", "one.md")]
+
+    # Removing one citation does not hide another that is added elsewhere.
+    two = [*old, item("a", "two.md", "Old.")]
+    assert commit_check.added(two, [*old, item("a", "three.md", "New.")]) == [item("a", "three.md", "New.")]
+    assert commit_check.added(two, [*old, item("a", "three.md", "Old."), item("a", "four.md", "Old.")]) == [item("a", "four.md", "Old.")]
 
     # The same citation can go missing from another profile's bibliography.
     annex = item("a", "one.md") | {"profile": "annex", "bibliography": ["annex.bib"]}
@@ -260,6 +333,18 @@ def test_an_older_problem_does_not_block_later_commits(repo):
     write(repo.root, {"chapters/one.md": BOOK["chapters/one.md"] + "\nMore.\n"})
     ok, output = repo.commit("-a")
     assert ok, output
+
+
+@requires_git
+def test_a_commit_that_breaks_the_check_is_stopped_once(repo):
+    write(repo.root, {"metadata.yaml": "title: [T\n"})
+    ok, output = repo.commit("-a")
+    assert not ok and "unable to read metadata from metadata.yaml" in output and "--no-verify" in output
+
+    assert repo.commit("-a", "--no-verify")[0]
+    write(repo.root, {"chapters/one.md": BOOK["chapters/one.md"] + "\nMore.\n"})
+    ok, output = repo.commit("-a")
+    assert ok and "profile 'default' was not checked" in output
 
 
 @requires_git
