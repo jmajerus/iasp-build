@@ -133,8 +133,7 @@ def test_every_form_of_include_is_followed(tmp_path, directive):
     })
     result = iasp(tmp_path, "check-citations")
     assert result.returncode == 1 and "gone2000: parts/p.md:1" in result.stdout
-    # A build with a folder in path= stops earlier, in generate_order_snapshot.py.
-    if shutil.which("pandoc") and 'path="parts"' not in directive:
+    if shutil.which("pandoc"):
         assert "gone2000" in (build := iasp(tmp_path, "docx")).stdout + build.stderr
 
 
