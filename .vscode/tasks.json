@@ -3,7 +3,7 @@
   "tasks": [
     {
       "label": "Test",
-      "detail": "Run the whole test suite",
+      "detail": "#Tests# Run the whole test suite",
       "type": "process",
       "command": "python3",
       "args": ["-m", "pytest"],
@@ -13,7 +13,7 @@
     },
     {
       "label": "Test: current file",
-      "detail": "Run the test file open in the editor",
+      "detail": "#Tests# Run the test file open in the editor",
       "type": "process",
       "command": "python3",
       "args": ["-m", "pytest", "${file}"],
@@ -23,7 +23,7 @@
     },
     {
       "label": "Build Annex: EPUB",
-      "detail": "Build the technical annex into docs/build/annexes",
+      "detail": "#Annex# Build the technical annex into docs/build/annexes",
       "type": "process",
       "command": "python3",
       "args": ["-m", "iasp_tooling.cli", "--project-root", "docs", "--profile", "iasp-framework", "epub"],
@@ -33,7 +33,7 @@
     },
     {
       "label": "Build Annex: PDF",
-      "detail": "Build the technical annex into docs/build/annexes",
+      "detail": "#Annex# Build the technical annex into docs/build/annexes",
       "type": "process",
       "command": "python3",
       "args": ["-m", "iasp_tooling.cli", "--project-root", "docs", "--profile", "iasp-framework", "pdf-screen"],
@@ -43,7 +43,7 @@
     },
     {
       "label": "Build Annex: Word",
-      "detail": "Build the technical annex into docs/build/annexes",
+      "detail": "#Annex# Build the technical annex into docs/build/annexes",
       "type": "process",
       "command": "python3",
       "args": ["-m", "iasp_tooling.cli", "--project-root", "docs", "--profile", "iasp-framework", "docx"],
@@ -53,7 +53,7 @@
     },
     {
       "label": "Release: dry run",
-      "detail": "Check what a patch release would ship, without starting one",
+      "detail": "#Release# Check what a patch release would ship, without starting one",
       "type": "process",
       "command": "python3",
       "args": ["-m", "iasp_tooling.scripts.release", "patch", "--dry-run"],
