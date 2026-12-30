@@ -316,7 +316,7 @@ If `ai-disclosure` is absent, outputs don't change. The only trace is an empty `
 
 ### Contributor Provenance
 
-`provenance` records who contributed to the work, human and generative, in one list. The shared rules (matching, collaboration, credit lines) are canonical in provenance-mcp's `docs/DESIGN.md`. iasp-build runs a Python port of the build-time subset against provenance-mcp's live match table, so a model added there is known to the next build.
+`provenance` records who contributed to the work, human and generative, in one list. The shared rules (matching, collaboration, credit lines) are canonical in provenance-mcp's `docs/DESIGN.md`. A build asks a provenance-mcp service for the credit line and the checks. You don't need one: without it, iasp-build uses its own port of the rules and a saved model list.
 
 ```yaml
 author: ["Jane Doe"]
@@ -337,8 +337,8 @@ provenance:
 
 **What a build does:**
 
-- Fetches the match table from provenance-mcp (`GET /api/match-table`). If the service can't be reached, the build warns and uses the copy saved with iasp-build, which may lack newer models.
-- Logs the match table's sources: the vocabulary versions it matched against, and whether the table was live, saved or pinned.
+- Sends `provenance` and `author` to provenance-mcp (`POST /api/credit`), which knows every model in its current list. If there is no usable answer, the build says so and uses the built-in rules and saved list, which may lack newer models.
+- Logs the vocabulary versions it matched against, and whether the service, the built-in rules or a pinned table answered.
 - Prints each problem as a warning with a stable code. Examples:
   - `unknownModel`;
   - `generativeTailUnknownName`;
@@ -352,14 +352,14 @@ The settings in `iasp-config.yaml` are optional:
 
 ```yaml
 provenance:
-  table: path/to/match-table.json   # pin a table instead of fetching the live one
+  table: path/to/match-table.json   # pin a table and use the built-in rules; the service isn't asked
   templates:                        # local credit template override; logged on every build
     directed: "By {hosts}, guided by {author}"
 ```
 
-The `PROVENANCE_BASE` environment variable sets the service's address (default `http://provenance-mcp.localdomain:8000`). `off` always uses the saved copy.
+The `PROVENANCE_BASE` environment variable sets the service's address (default `http://provenance-mcp.localdomain:8000`). `off` never contacts a service and always uses the built-in rules.
 
-If `provenance` is absent, nothing is fetched, checked or printed.
+If `provenance` is absent, nothing is sent, checked or printed.
 
 ---
 

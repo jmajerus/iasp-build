@@ -1245,46 +1245,84 @@ def _provenance_warning(code: str, detail: str) -> None:
     print(f"-- Warning: provenance [{code}] {detail}")
 
 
-def _provenance_table() -> tuple[Any, str]:
-    """The match table for this build, and where it came from.
+def _saved_table_age(table: Any) -> str:
+    """The saved model list's date and age, such as "2026-12-30, 12 days old"."""
 
-    ``provenance.table`` in iasp-config pins a file. Otherwise provenance-mcp's
-    live table is used, and the copy saved with iasp-build only when the service
-    can't be used or ``PROVENANCE_BASE=off``.
-    """
-
-    from .provenance import SERVICE_URL, fetch_table, load_table
-
-    table_setting = PROVENANCE_SETTINGS.get("table")
-    if table_setting:
-        return load_table(_resolve_profile_path(str(table_setting))), f"table: {table_setting}"
-
-    base = os.environ.get("PROVENANCE_BASE", "").strip() or SERVICE_URL
-    if base.lower() != "off":
-        try:
-            return fetch_table(base), f"live from {base}"
-        except (OSError, ValueError) as exc:
-            reason = f"no usable match table from provenance-mcp ({exc})"
-    else:
-        reason = "PROVENANCE_BASE=off"
-    table = load_table()
     saved = str(table.sources.get("modelsDev", {}).get("snapshot", "?"))
     try:
         days = (date.today() - date.fromisoformat(saved)).days
-        age = f", {days} day{'' if days == 1 else 's'} old" if days > 0 else ""
     except ValueError:
-        age = ""
-    print(f"-- Warning: provenance: {reason}; using the copy saved with iasp-build ({saved}{age}), which may lack newer models")
-    return table, "saved copy"
+        return saved
+    return f"{saved}, {days} day{'' if days == 1 else 's'} old" if days > 0 else saved
+
+
+def _builtin_credit(table: Any, provenance: Any, authors: list[str], templates: dict[str, str] | None) -> dict[str, Any]:
+    """What provenance-mcp's ``/api/credit`` answers, from iasp-build's own port of the rules."""
+
+    from .provenance import render_credit_line, resolve, validate
+
+    entries = provenance.get("contributors") if isinstance(provenance, dict) else None
+    contributors, warnings = [], []
+    for index, entry in enumerate(entries if isinstance(entries, list) else []):
+        if not entry or not isinstance(entry, (str, dict)):
+            contributors.append({})
+            continue
+        result = resolve(entry, table)
+        contributors.append({"name": result["input"].get("name"), "model": result["model"]})
+        warnings.extend({"index": index, "code": code} for code in result["warnings"])
+    line = None
+    if isinstance(provenance, dict):
+        line = render_credit_line(provenance, table, mixed_default="humanPrimary", templates=templates)
+    return {
+        "creditLine": line,
+        "contributors": contributors,
+        "warnings": warnings,
+        "errors": validate(provenance, table, authors or None),
+        "matchTable": table.sources,
+    }
+
+
+def _provenance_credit(provenance: Any, authors: list[str], templates: dict[str, str] | None) -> tuple[dict[str, Any], str]:
+    """The credit line and checks for ``provenance``, and where they came from.
+
+    provenance-mcp answers when it can be reached. Otherwise iasp-build's own
+    rules and saved model list do, so a build needs no service. A project that
+    pins a list (``provenance.table`` in iasp-config) always uses its own rules.
+    """
+
+    from .provenance import SERVICE_URL, host_not_found, load_table, request_credit
+
+    table_setting = PROVENANCE_SETTINGS.get("table")
+    if table_setting:
+        table = load_table(_resolve_profile_path(str(table_setting)))
+        return _builtin_credit(table, provenance, authors, templates), f"table: {table_setting}"
+
+    configured = os.environ.get("PROVENANCE_BASE", "").strip()
+    base = configured or SERVICE_URL
+    label = "--"
+    if base.lower() == "off":
+        reason = "PROVENANCE_BASE=off"
+    else:
+        try:
+            return request_credit(base, provenance, authors=authors, templates=templates), base
+        except (OSError, ValueError) as exc:
+            if not configured and host_not_found(exc):
+                # Most users of the published package don't run the service: nothing is wrong.
+                reason = "no provenance-mcp service on this network"
+            else:
+                label = "-- Warning:"
+                reason = f"provenance-mcp at {base} gave no usable credit line ({exc})"
+    table = load_table()
+    print(f"{label} Provenance: {reason}; using iasp-build's own rules and model list ({_saved_table_age(table)})")
+    return _builtin_credit(table, provenance, authors, templates), "built in"
 
 
 def prepare_provenance() -> str | None:
-    """Check ``provenance`` metadata and compute its credit line.
+    """Check ``provenance`` metadata and get its credit line.
 
-    Logs the match table's sources, prints every resolve warning and
-    validation error as a build warning with its stable code (never failing
-    the build), and returns the credit line, or None. The rules are
-    provenance-mcp's; see iasp_tooling/provenance.
+    Logs the vocabulary it was matched against, prints every resolve warning
+    and validation error as a build warning with its stable code (never
+    failing the build), and returns the credit line, or None.
     """
 
     global PROVENANCE_CREDIT_LINE
@@ -1295,15 +1333,24 @@ def prepare_provenance() -> str | None:
     if provenance is None:
         return None
 
-    from .provenance import render_credit_line, resolve, validate
+    authors = values.get("author")
+    if isinstance(authors, str):
+        authors = [authors]
+    authors = [a for a in authors or [] if isinstance(a, str) and a.strip()]
+
+    overrides = PROVENANCE_SETTINGS.get("templates")
+    if isinstance(overrides, dict) and overrides:
+        print(f"-- Provenance: local credit template override in iasp-config: {', '.join(sorted(overrides))}")
+    else:
+        overrides = None
 
     try:
-        table, origin = _provenance_table()
+        credit, origin = _provenance_credit(provenance, authors, overrides)
     except (OSError, ValueError) as exc:
         print(f"-- Warning: provenance: unable to load the match table ({exc}); skipping checks")
         return None
 
-    sources = table.sources
+    sources = credit["matchTable"]
     systems = sources.get("generativeSystems", {})
     overlay = sources.get("overlay", {})
     print(
@@ -1317,36 +1364,22 @@ def prepare_provenance() -> str | None:
         )
     )
 
-    authors = values.get("author")
-    if isinstance(authors, str):
-        authors = [authors]
-    authors = [a for a in authors or [] if isinstance(a, str) and a.strip()]
-
-    for code in validate(provenance, table, authors or None):
+    for code in credit["errors"]:
         _provenance_warning(code, "in provenance metadata")
 
-    if isinstance(provenance, dict) and isinstance(provenance.get("contributors"), list):
-        for entry in provenance["contributors"]:
-            if not entry or not (isinstance(entry, str) or isinstance(entry, dict)):
-                continue
-            result = resolve(entry, table)
-            name = result["input"].get("name")
-            written = result["model"].get("written")
-            for code in result["warnings"]:
-                detail = f'contributor "{name}"' + (f' model "{written}"' if written else "")
-                if code == "unknownModel":
-                    detail += " (set unlisted: true if models.dev doesn't list it)"
-                _provenance_warning(code, detail)
+    for warning in credit["warnings"]:
+        code = warning["code"]
+        contributor = credit["contributors"][warning["index"]]
+        written = (contributor.get("model") or {}).get("written")
+        detail = f'contributor "{contributor.get("name")}"' + (f' model "{written}"' if written else "")
+        if code == "unknownModel":
+            hint = "set unlisted: true if models.dev doesn't list it"
+            if origin == "built in":
+                hint += "; a newer iasp-build may know it"
+            detail += f" ({hint})"
+        _provenance_warning(code, detail)
 
-    overrides = PROVENANCE_SETTINGS.get("templates")
-    if isinstance(overrides, dict) and overrides:
-        print(f"-- Provenance: local credit template override in iasp-config: {', '.join(sorted(overrides))}")
-    else:
-        overrides = None
-
-    if not isinstance(provenance, dict):
-        return None
-    line = render_credit_line(provenance, table, mixed_default="humanPrimary", templates=overrides)
+    line = credit["creditLine"]
     if line:
         print(f"-- Provenance credit line: {line}")
     PROVENANCE_CREDIT_LINE = line

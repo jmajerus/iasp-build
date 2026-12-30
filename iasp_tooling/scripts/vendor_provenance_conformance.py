@@ -27,12 +27,23 @@ import subprocess
 import urllib.request
 from pathlib import Path
 
-from ..provenance import SERVICE_URL, check_table
-
 TARGET = Path(__file__).resolve().parents[1] / "provenance" / "conformance"
 TABLE_TARGET = Path(__file__).resolve().parents[1] / "provenance" / "data" / "match-table.json"
-TABLE_URL = f"{SERVICE_URL}/api/match-table"
+TABLE_URL = "http://provenance-mcp.localdomain:8000/api/match-table"
 SKIP = {"stamp.json"}
+
+
+def _check_table(data: bytes, origin: str) -> dict:
+    try:
+        table = json.loads(data)
+    except ValueError as exc:
+        raise SystemExit(f"{origin}: not JSON ({exc})")
+    if not isinstance(table, dict) or table.get("schema") != 1:
+        raise SystemExit(f"{origin}: expected a schema-1 match table, got schema {table.get('schema') if isinstance(table, dict) else '?'}")
+    for key in ("sources", "providers", "systems", "models"):
+        if key not in table:
+            raise SystemExit(f"{origin}: match table has no '{key}'")
+    return table
 
 
 def load_table(provenance_mcp: Path, url: str | None) -> tuple[bytes, str, dict]:
@@ -49,10 +60,7 @@ def load_table(provenance_mcp: Path, url: str | None) -> tuple[bytes, str, dict]
         path = provenance_mcp / "tables" / "match-table.json"
         data = path.read_bytes()
         origin = str(path)
-    try:
-        return data, origin, check_table(data, origin)
-    except ValueError as exc:
-        raise SystemExit(str(exc))
+    return data, origin, _check_table(data, origin)
 
 
 def main(argv: list[str] | None = None) -> None:

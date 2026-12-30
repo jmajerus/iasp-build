@@ -1,4 +1,4 @@
-"""Keep the suite off the network: builds use the saved match table unless a test serves one."""
+"""Keep the suite off the network: builds use the built-in rules unless a test serves an answer."""
 
 import os
 

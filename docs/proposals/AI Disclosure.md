@@ -76,7 +76,7 @@ The `provenance` key and its semantics are defined in provenance-mcp's design do
 
 Stamping and client identity stay JavaScript-only in provenance-mcp.
 
-**Match table.** A build fetches the table provenance-mcp serves, because a pinned copy left out models added since the last release (changed 2026-12-29). iasp-build also ships, as package data:
+**Service first, built-in rules second.** A build asks provenance-mcp for the credit line (`POST /api/credit`), because pinned rules and models fell behind the service (changed 2026-12-29). iasp-build is also published for people who don't run provenance-mcp, so the Python port stays as the fallback, and the package ships:
 
 - a copy of the served match table, used when the service can't be reached;
 - every conformance file except `stamp.json`.

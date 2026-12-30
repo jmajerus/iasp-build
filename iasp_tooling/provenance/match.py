@@ -10,10 +10,8 @@ fixtures next to it. Function names follow the fixture areas:
 
 from __future__ import annotations
 
-import http.client
 import json
 import re
-import urllib.request
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -26,7 +24,6 @@ REASONING_VALUES = frozenset(
 KIND_VALUES = frozenset({"human", "generative"})
 UNNAMED_GENERATIVE = "generative assistance"
 REVIEWED_BY_MAX = 80
-SERVICE_URL = "http://provenance-mcp.localdomain:8000"
 
 _WS = re.compile(r"\s+")
 _TAIL = re.compile(r"^(.+?)\s+\((.+)\)$", re.DOTALL)
@@ -61,6 +58,8 @@ class MatchTable:
     models: list[dict[str, Any]] = field(default_factory=list)
     model_by_id: dict[str, dict[str, Any]] = field(default_factory=dict)
     overlay: list[dict[str, Any]] = field(default_factory=list)
+    #: System slug -> labels of its family (Claude, Claude Code), root first.
+    family_labels: dict[str, list[str]] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "MatchTable":
@@ -95,6 +94,18 @@ class MatchTable:
         for row in table.models:
             table.model_by_id.setdefault(normalize(row["id"]), row)
         table.overlay = list(raw.get("overlay", []))
+        # A client credited as another system is of that system's family.
+        labels = {system["slug"]: system["label"] for system in raw.get("systems", [])}
+        families: dict[str, list[str]] = {}
+        for rule in raw.get("clients", []) or []:
+            root, member = rule.get("creditAs"), rule.get("system")
+            if root in labels and member in labels and root != member:
+                family = families.setdefault(root, [root])
+                if member not in family:
+                    family.append(member)
+        for family in families.values():
+            for slug in family:
+                table.family_labels[slug] = [labels[member] for member in family]
         return table
 
     @property
@@ -113,6 +124,22 @@ class MatchTable:
             return self.system_by_alt[key], "altLabel"
         return None, None
 
+    def maker_of(self, row: dict[str, Any]) -> str | None:
+        """The maker of a models.dev row, or None for a reseller's copy.
+
+        A copy counts only when the lab it names is a maker with no row of its
+        own for the model, as with Microsoft's MAI models (GitHub Copilot rows).
+        """
+
+        if row.get("provider") in self.makers:
+            return row["provider"]
+        canonical = row.get("canonical") or ""
+        lab, slash, _model = canonical.partition("/")
+        if not slash or lab not in self.makers:
+            return None
+        origin = self.model_by_id.get(normalize(canonical))
+        return None if origin is not None and origin.get("provider") == lab else lab
+
     def picker_label(self, model_id: str | None) -> str | None:
         if not model_id:
             return None
@@ -123,39 +150,8 @@ class MatchTable:
         return None
 
 
-def check_table(data: bytes, origin: str) -> dict[str, Any]:
-    """Parse a schema-1 match table; raise ValueError if it isn't one."""
-
-    try:
-        table = json.loads(data)
-    except ValueError as exc:
-        raise ValueError(f"{origin}: not JSON ({exc})") from exc
-    schema = table.get("schema") if isinstance(table, dict) else "?"
-    if schema != 1:
-        raise ValueError(f"{origin}: expected a schema-1 match table, got schema {schema}")
-    if not isinstance(table.get("sources"), dict):
-        raise ValueError(f"{origin}: match table has no 'sources'")
-    for key in ("providers", "systems", "makers", "models", "overlay"):
-        if not (isinstance(table.get(key), list) and table[key]):
-            raise ValueError(f"{origin}: match table has no '{key}'")
-    return table
-
-
-def fetch_table(base: str = SERVICE_URL, timeout: float = 5.0) -> MatchTable:
-    """The match table provenance-mcp serves now. Raises OSError or ValueError when there is none to use."""
-
-    url = base.rstrip("/") + "/api/match-table"
-    try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
-            return MatchTable.from_dict(check_table(response.read(), url))
-    except http.client.HTTPException as exc:
-        raise OSError(f"{url}: {exc!r}") from exc
-    except (KeyError, TypeError, AttributeError) as exc:
-        raise ValueError(f"{url}: malformed match table ({exc!r})") from exc
-
-
 def load_table(path: str | Path | None = None) -> MatchTable:
-    """Load a match table from a file; by default the copy vendored with iasp-build."""
+    """Load a match table; by default the one vendored with iasp-build."""
 
     if path is None:
         vendored = resources.files(__package__).joinpath("data", "match-table.json")
@@ -212,8 +208,17 @@ def _split_tail(name: str) -> tuple[str | None, str | None]:
     return found.group(1), found.group(2)
 
 
+def _family_labels(table: MatchTable, system: dict[str, Any]) -> list[str]:
+    """A resolved system's label, then the others in its family; none when no system matched."""
+
+    if not system.get("slug"):
+        return []
+    own = system["label"]
+    return [own, *(label for label in table.family_labels.get(system["slug"], []) if label != own)]
+
+
 def _model_row_result(table: MatchTable, row: dict[str, Any], written: str, match: str) -> dict[str, Any]:
-    maker = row.get("provider") if row.get("provider") in table.makers else None
+    maker = table.maker_of(row)
     return {
         "id": row["id"],
         "name": row.get("name"),
@@ -229,7 +234,7 @@ def _model_row_result(table: MatchTable, row: dict[str, Any], written: str, matc
 def _resolve_model(
     table: MatchTable,
     written: str | None,
-    system_label: str | None,
+    system_labels: list[str],
     unlisted: bool,
 ) -> tuple[dict[str, Any], list[str]]:
     if not written:
@@ -257,11 +262,13 @@ def _resolve_model(
     if len(maker_rows) > 1:
         return _null_model("unresolved", written), ["bareIdAmbiguous"]
     if other_rows:
-        return _null_model("unresolved", written), ["bareIdNoMaker"]
+        adopted = [row for row in other_rows if table.maker_of(row)]
+        if len(adopted) == 1:
+            return _model_row_result(table, adopted[0], written, "modelId"), []
+        return _null_model("unresolved", written), ["bareIdAmbiguous" if adopted else "bareIdNoMaker"]
 
-    forms = [key]
-    if system_label:
-        forms.append(normalize(f"{system_label} {written}"))
+    # As written, then with the label of the system or of another in its family.
+    forms = [key, *(normalize(f"{label} {written}") for label in system_labels)]
 
     # Display name, maker rows only. A name shared by two or more maker rows
     # does not match here; resolution falls through to the overlay.
@@ -269,7 +276,7 @@ def _resolve_model(
         named = [
             row
             for row in table.models
-            if row.get("provider") in table.makers and normalize(row.get("name") or "") == form
+            if normalize(row.get("name") or "") == form and table.maker_of(row)
         ]
         if len(named) == 1:
             return _model_row_result(table, named[0], written, "modelName"), []
@@ -330,8 +337,6 @@ def resolve(contributor: Any, table: MatchTable) -> dict[str, Any]:
         elif tail is not None and explicit_kind is None:
             warnings.append("generativeTailUnknownName")
 
-    matched_label = system_result["label"]
-
     if explicit_kind == "human":
         kind = "human"
         system_result = _null_system("kindOverride")
@@ -351,7 +356,8 @@ def resolve(contributor: Any, table: MatchTable) -> dict[str, Any]:
     else:
         written = None
 
-    model, model_warnings = _resolve_model(table, written, matched_label, bool(fields.get("unlisted")))
+    system_labels = _family_labels(table, system_result)
+    model, model_warnings = _resolve_model(table, written, system_labels, bool(fields.get("unlisted")))
     warnings.extend(model_warnings)
 
     # A provider-bound system officially runs only its provider's models: warn
@@ -480,7 +486,7 @@ def _join(items: list[str]) -> str:
     return ", ".join(items[:-1]) + f", and {items[-1]}"
 
 
-def _byline(item: dict[str, Any]) -> str:
+def _byline(item: dict[str, Any], table: MatchTable) -> str:
     name = str(item["input"].get("name") or "").strip()
     label = item["system"].get("label")
     if not label:
@@ -489,10 +495,14 @@ def _byline(item: dict[str, Any]) -> str:
     model = item["model"]
     display = model.get("pickerLabel") or model.get("name") or model.get("written")
     if display:
-        prefix = f"{label} "
-        if normalize(display).startswith(normalize(prefix)) and len(display) > len(prefix):
-            display = display[len(prefix):]
-        if normalize(display) == normalize(label):
+        display = display.strip()
+        # A Claude Code row's "Claude Opus 5" shows as "Opus 5".
+        labels = sorted({label, *_family_labels(table, item["system"])}, key=len, reverse=True)
+        for prefix in labels:
+            if normalize(display).startswith(normalize(prefix) + " ") and len(display) > len(prefix):
+                display = display[len(prefix):].strip()
+                break
+        if normalize(display) in {normalize(own) for own in labels}:
             display = None
     return f"{label} ({display})" if display else label
 
@@ -529,7 +539,7 @@ def render_credit_line(
     named = [item for item in generative if normalize(item["input"]["name"]) != UNNAMED_GENERATIVE]
     if named:
         generative = named
-    hosts = [_byline(item) for item in generative]
+    hosts = [_byline(item, table) for item in generative]
 
     if collaboration == "human":
         hosts = []

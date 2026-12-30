@@ -20,5 +20,7 @@ To refresh it together with the conformance fixtures, run:
 then run the test suite. If the service is unreachable, `--table-from-repo`
 copies the checkout's `tables/match-table.json` instead.
 
-This copy is only a fallback. Builds fetch the live table from provenance-mcp,
-and use this one when the service can't be reached or `PROVENANCE_BASE=off`.
+This copy is only a fallback. Builds ask provenance-mcp for the credit line, and
+use this copy with iasp-build's own rules when the service can't be reached or
+`PROVENANCE_BASE=off`. Refresh it before a release, for people who don't run the
+service.

@@ -1,9 +1,9 @@
 {
   "source": "provenance-mcp/conformance",
-  "commit": "ffa5da6",
+  "commit": "805ee5a",
   "fixtureSet": 4,
   "files": {
-    "README.md": "784c57b88226c4f9f78bec51f03d866e30cc86dc56a4fa4949f08ec9348ab21d",
+    "README.md": "6bc2031d28feb2fbdaf0dd3e2a1b6a5d1f5339a844c34227e5dd281415b68595",
     "collaboration.json": "6d66a777c11434dfbb7dd4e07101cd215a44272c87f5d7f8a8fe1a27885925f3",
     "credit-line.json": "1066c0b55004c5bf65c8c62a3ddceb1665a1d0515705ccc572c86de8b3f21372",
     "kind.json": "290a23a23c04ad00cfdefee2e3820be288256a7de0f43eb489264e4cdf07014c",
