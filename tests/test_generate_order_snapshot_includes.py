@@ -125,10 +125,12 @@ def test_path_naming_a_folder_is_expanded_like_dir(temp_root, attrs):
     assert node.children == build({"dir": "parts"}).children
 
 
-def test_missing_folder_in_path_is_noted(temp_root):
-    block = gos.IncludeBlock(None, ["include"], {"path": "gone", "mode": "dir"}, "a.md", 1)
+@pytest.mark.parametrize("attrs", [{"path": "gone", "mode": "dir"}, {"path": "gone/"}, {"src": "gone/"}])
+def test_missing_folder_in_path_is_noted(temp_root, attrs):
+    block = gos.IncludeBlock(None, ["include"], attrs, "a.md", 1)
     node = gos._build_include_node(block, temp_root, 1, 2, None, set())
-    assert node.note == "Directory not found: gone"
+    assert node.note == f"Directory not found: {attrs.get('path') or attrs['src']}"
+    assert "(directory" in node.label
     assert node.children == []
 
 

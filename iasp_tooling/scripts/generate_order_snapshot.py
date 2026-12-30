@@ -396,7 +396,7 @@ def _build_include_node(
         # As in lua/iasp/include.lua, path= can name a folder, with or without mode="dir".
         mode = _attr_get(include.attrs, "mode", "data-mode")
         file_path = _resolve_include_path(file_attr, parent_dir)
-        if mode == "dir" or (file_path and file_path.is_dir()):
+        if mode == "dir" or file_attr.endswith("/") or (file_path and file_path.is_dir()):
             dir_attr = file_attr
 
     target_type = "directory" if dir_attr else "file" if file_attr else "unspecified"
