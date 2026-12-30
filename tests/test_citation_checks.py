@@ -144,6 +144,50 @@ def test_files_included_as_code_have_no_citations(tmp_path, directive):
     assert iasp(tmp_path, "check-citations").returncode == 0
 
 
+def test_include_paths_start_at_the_project_root_as_in_a_build(tmp_path):
+    files = BOOK | {
+        "chapters/one.md": '# One\n\n::: {.include path="part.md"}\n:::\n', "iasp-config.yaml": "toc:\n  enabled: false\n",
+        "part.md": "[@smith2001]\n", "chapters/part.md": "[@gone2000]\n",
+    }
+    write(tmp_path, files)
+    result = iasp(tmp_path, "check-citations", "--profile", "default")
+    assert result.returncode == 0 and "gone2000" not in result.stdout
+    if shutil.which("pandoc"):
+        build = iasp(tmp_path, "docx")
+        assert build.returncode == 0 and "gone2000" not in build.stdout + build.stderr
+
+    (tmp_path / "part.md").unlink()
+    result = iasp(tmp_path, "check-citations", "--profile", "default")
+    assert "part.md was not checked: there is no such file" in result.stdout and "gone2000" not in result.stdout
+
+
+@pytest.mark.parametrize("example", [
+    '```\n::: {.include path="parts/p.md"}\n:::\n```\n',
+    '````md\n```\n::: {.include path="parts/p.md"}\n:::\n```\n````\n',
+    'Write `::: {.include path="parts/p.md"}` to include it.\n',
+])
+def test_an_include_shown_as_an_example_is_not_followed(tmp_path, example):
+    write(tmp_path, BOOK | {"chapters/one.md": example})
+    result = iasp(tmp_path, "check-citations")
+    assert result.returncode == 0 and "Every citation is in" in result.stdout
+
+    write(tmp_path, {"parts/p.md": "[@gone2000]\n"})
+    assert iasp(tmp_path, "check-citations").returncode == 0
+
+
+def test_files_that_do_not_exist_are_listed_without_failing(tmp_path):
+    write(tmp_path, BOOK | {
+        "book-order.txt": "chapters/one.md\nchapters/two.md\n",
+        "chapters/one.md": '::: {.include path="gone.md"}\n:::\n\n::: {.include list-file="list.txt"}\n:::\n\n'
+                           '::: {.include path="build/ai-disclosure.md"}\n:::\n',
+    })
+    result = iasp(tmp_path, "check-citations")
+    assert result.returncode == 0 and "Every citation is in" not in result.stdout
+    for name in ("chapters/two.md", "gone.md", "list.txt"):
+        assert f"{name} was not checked: there is no such file" in result.stdout
+    assert "ai-disclosure" not in result.stdout
+
+
 @pytest.mark.parametrize(("files", "reason"), [
     ({"book-order.txt": None}, "Profile 'default' was not checked: there is no order file book-order.txt"),
     ({"metadata.yaml": "title: [T\n"}, "Profile 'default' was not checked: unable to read metadata from metadata.yaml"),
@@ -345,6 +389,44 @@ def test_a_commit_that_breaks_the_check_is_stopped_once(repo):
     write(repo.root, {"chapters/one.md": BOOK["chapters/one.md"] + "\nMore.\n"})
     ok, output = repo.commit("-a")
     assert ok and "profile 'default' was not checked" in output
+
+
+@requires_git
+@pytest.mark.parametrize("change", [
+    {"book-order.txt": "chapters/one.md\nchapters/two.md\n"},
+    {"chapters/one.md": '# One\n\n::: {.include path="chapters/two.md"}\n:::\n'},
+])
+def test_a_file_left_out_of_the_commit_that_starts_using_it_is_reported(repo, change):
+    write(repo.root, change)
+    ok, output = repo.commit("-a")
+    assert ok and "chapters/two.md was not checked: there is no such file" in output  # Not on disk either.
+    repo.git("reset", "-q", "--soft", "HEAD~1")
+
+    write(repo.root, {"chapters/two.md": "Two [@smith2001].\n"})
+    ok, output = repo.commit()
+    assert not ok and "uses files that are not in it" in output and "   - chapters/two.md" in output
+
+    assert repo.commit("--no-verify")[0]
+    write(repo.root, {"fragments/part.md": "Later [@jones2002].\n"})
+    ok, output = repo.commit("-a")  # Only the commit that starts it is stopped.
+    assert ok and "chapters/two.md" not in output
+
+    repo.git("reset", "-q", "--soft", "HEAD~2")
+    repo.git("add", ".")
+    ok, output = repo.commit()
+    assert ok and "was not checked" not in output
+
+
+@requires_git
+def test_a_committed_file_that_the_check_does_not_read_is_not_reported(repo):
+    write(repo.root, {
+        "chapters/one.md": '::: {.include path="notes/a.text"}\n:::\n\n::: {.include path="gen.md"}\n:::\n\n'
+                           '::: {.include path="../beyond.md"}\n:::\n',
+        "notes/a.text": "Text.\n", "gen.md": "Generated.\n", ".gitignore": "gen.md\n", "../beyond.md": "Outside.\n",
+    })
+    repo.git("add", ".")
+    ok, output = repo.commit()
+    assert ok and "was not checked" not in output
 
 
 @requires_git

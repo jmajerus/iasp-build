@@ -67,9 +67,22 @@ def _report_on(index: Path, top: Path, project: Path, folder: Path) -> dict[str,
         cwd=root, env=env, capture_output=True, encoding="utf-8",
     )
     try:
-        return json.loads(result.stdout)
+        report = json.loads(result.stdout)
     except json.JSONDecodeError:
         raise GitError(f"the citation check failed:\n{result.stdout}{result.stderr}") from None
+
+    # Only some of the files were written out, so ask the index which ones it really
+    # lacks. An entry can also be a submodule or a link, with the file somewhere in it.
+    entries = {name for name in listed.split("\0") if name}
+    folders = {parent.as_posix() for name in entries for parent in Path(name).parents}
+
+    def committed(name: str) -> bool:
+        path = project / name
+        return path.as_posix() in folders or any(item.as_posix() in entries for item in (path, *path.parents))
+
+    # Nothing is known here about files outside the project, which have an absolute path.
+    report["absent"] = [name for name in report["absent"] if not Path(name).is_absolute() and not committed(name)]
+    return report
 
 
 def added(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -133,12 +146,17 @@ def check(root: Path, read_keys: Callable[[Path], set[str]]) -> bool:
             after, broken = report["missing"], report["broken"]
             before: list[dict[str, Any]] = []
             newly_broken: list[str] = []
-            if (after or broken) and has_head:
+            absent = report["absent"]
+            if (after or broken or absent) and has_head:
                 _git(top, "read-tree", "HEAD", index=folder / "index")
                 old = _report_on(folder / "index", top, project, folder / "before")
                 before = old["missing"]
                 newly_broken = [name for name in broken if name not in old["broken"]]
+                absent = [name for name in absent if name not in old["absent"]]
 
+        unavailable = _ignored(root, absent)
+        absent = [name for name in absent if name not in unavailable]
+        left_out = [name for name in absent if (root / name).exists()]
         ignored = _ignored(root, {name for item in after for name in item["bibliography"]})
     except (GitError, ValueError) as exc:
         print(f"!! The commit's citations could not be checked: {exc}")
@@ -147,6 +165,14 @@ def check(root: Path, read_keys: Callable[[Path], set[str]]) -> bool:
 
     for text in [*report["skipped"], *(text for name, text in broken.items() if name not in newly_broken)]:
         print(f"-- Citations: {text}")
+    for name in absent:
+        if name not in left_out:
+            print(f"-- Citations: {name} was not checked: there is no such file")
+    if left_out:
+        print("!! This commit uses files that are not in it, so their citations can't be checked:")
+        for name in left_out:
+            print(f"   - {name}")
+        print("\nAdd them to this commit.")
     if newly_broken:
         print("!! With this commit, some citations can no longer be checked:")
         for name in newly_broken:
@@ -158,9 +184,9 @@ def check(root: Path, read_keys: Callable[[Path], set[str]]) -> bool:
 
     new = added(before, after)
     if not new:
-        if newly_broken:
+        if newly_broken or left_out:
             print("To commit anyway: git commit --no-verify")
-        return not newly_broken
+        return not (newly_broken or left_out)
 
     print("!! This commit cites sources that its bibliography does not have:")
     for text in describe(new):
@@ -169,17 +195,17 @@ def check(root: Path, read_keys: Callable[[Path], set[str]]) -> bool:
     # The usual cause: the entries exist, but the file was left out of the commit.
     wanted = {item["key"] for item in new}
     on_disk = {name: wanted & read_keys(root / name) for item in new for name in item["bibliography"]}
-    left_out = [name for name, keys in on_disk.items() if keys]
-    if left_out:
+    unstaged = [name for name, keys in on_disk.items() if keys]
+    if unstaged:
         found = "them" if set().union(*on_disk.values()) == wanted else "some of them"
-        print(f"\nThe copy of {', '.join(left_out)} on disk has {found}. Add it to this commit.")
+        print(f"\nThe copy of {', '.join(unstaged)} on disk has {found}. Add it to this commit.")
     else:
         print("\nAdd the sources to the bibliography, or fix the keys.")
     print("To commit anyway: git commit --no-verify")
     return False
 
 
-def _ignored(root: Path, names: set[str]) -> set[str]:
+def _ignored(root: Path, names: Iterable[str]) -> set[str]:
     """The files that git ignores, so no commit could contain them."""
 
     result = set()

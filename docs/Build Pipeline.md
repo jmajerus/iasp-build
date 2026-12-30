@@ -512,7 +512,7 @@ A build stops when a citation has no entry in the bibliography. These checks fin
 
 | Command | What it does |
 |---------|--------------|
-| `iasp-build check-citations` | Checks every profile's text, including `.include` files, against that profile's bibliography, without building. It also fails if a profile's files can't be read. Add `--profile NAME` to check one. |
+| `iasp-build check-citations` | Checks every profile's text, including `.include` files, against that profile's bibliography, without building. It also fails if a profile's settings can't be read, and lists files that a profile uses but that don't exist. Add `--profile NAME` to check one. |
 | `iasp-build install-hook` | Makes git check each commit in this copy of the repository. Run it once in each copy. |
 | `iasp-build check-zotero` | Compares the bibliography with the Zotero collection it is exported from. |
 
@@ -529,6 +529,7 @@ The copy of references.bib on disk has them. Add it to this commit.
 
 - Problems that were there before don't block a commit. Nor does moving a citation to another file.
 - A commit after which a profile can no longer be checked is stopped too, for example if its metadata has a YAML error. A profile whose bibliography is a web address is skipped with a note.
+- A commit that starts using a chapter or `.include` file is stopped if that file is on disk but was left out of the commit. If the file isn't on disk either, or git ignores it, the commit goes ahead.
 - Drafts are checked too: Markdown that no profile uses yet, in a folder with files that one does. `check-citations` lists them without failing.
 - `git commit --no-verify` skips the check once. Deleting the marked block in `.git/hooks/pre-commit` turns it off.
 - An existing `pre-commit` hook is left alone. The command prints the block to add to it. Running it again updates only that block.

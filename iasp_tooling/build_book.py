@@ -483,6 +483,7 @@ ID_ATTR_PATTERN = re.compile(r'id="([^"\s]+)"')
 # the full stop in "says @smith2004." is not part of it.
 CITATION_PATTERN = re.compile(r'(?<![\w\\])@(\w+(?:[:.#$%&\-+?<>~/]\w+)*)')
 INCLUDE_PATTERN = re.compile(r"\{([^{}]*\.include(?![\w-])[^{}]*)\}")
+FENCE_PATTERN = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 ATTRIBUTE_PATTERN = re.compile(r"""([\w-]+)=(?:"([^"]*)"|'([^']*)'|([^\s"']+))""")
 # Text in which an @ does not start a citation: inline code and link targets.
 # Pandoc does read one in a bare web address, such as https://x.org/@name.
@@ -1662,6 +1663,21 @@ def _with_document_headers(metadata: dict[str, Any], profile_name: str, inputs: 
     return result
 
 
+def _lines_outside_code(text: str) -> Iterator[tuple[int, str]]:
+    """The numbered lines of ``text`` that are not in a fenced code block."""
+
+    fence = ""
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        marker = FENCE_PATTERN.match(line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+        elif marker and not (marker[1][0] == "`" and "`" in marker[2]):
+            fence = marker[1]
+        else:
+            yield lineno, line
+
+
 def iter_citations(input_paths: list[str]) -> Iterator[tuple[Path, int, str, str]]:
     """Yield ``(path, line number, key, line)`` for citations outside code and link targets."""
 
@@ -1672,23 +1688,7 @@ def iter_citations(input_paths: list[str]) -> Iterator[tuple[Path, int, str, str
         except OSError:
             continue
 
-        fence_active = False
-        fence_token = None
-        for lineno, line in enumerate(text.splitlines(), start=1):
-            stripped = line.strip()
-            if stripped.startswith("```") or stripped.startswith("~~~"):
-                token = stripped[:3]
-                if fence_active and token == fence_token:
-                    fence_active = False
-                    fence_token = None
-                else:
-                    fence_active = True
-                    fence_token = token
-                continue
-
-            if fence_active:
-                continue
-
+        for lineno, line in _lines_outside_code(text):
             for match in CITATION_PATTERN.finditer(NOT_CITATION_TEXT.sub(" ", line)):
                 key = match.group(1)
                 if key not in SPECIAL_CITATION_KEYS:
@@ -1729,12 +1729,16 @@ def verify_citations(input_paths: list[str]) -> None:
         sys.exit(1)
 
 
-def _include_targets(text: str, folder: Path) -> Iterator[Path]:
+def _include_targets(text: str) -> Iterator[Path]:
     """The files that the .include directives in ``text`` name (see lua/iasp/include.lua).
 
-    A directory stands for its Markdown files. A directive that shows its file
-    as code is left out, since nothing in that file is read as Markdown.
+    Paths start at the project root, wherever the including file is. A
+    directory stands for its Markdown files. A directive that shows its file as
+    code is left out, since nothing in that file is read as Markdown, and so is
+    one that is itself in code, as an example.
     """
+
+    text = "\n".join(NOT_CITATION_TEXT.sub(" ", line) for _lineno, line in _lines_outside_code(text))
 
     def split(value: str) -> list[str]:
         return [item.strip() for item in value.split(",") if item.strip()]
@@ -1754,13 +1758,16 @@ def _include_targets(text: str, folder: Path) -> Iterator[Path]:
         for item in split(next((attrs[key] for key in lists if attrs.get(key)), "")):
             try:
                 lines = (ROOT / item).read_text(encoding="utf-8", errors="ignore").splitlines()
+            except FileNotFoundError:
+                yield ROOT / item
+                continue
             except OSError:
                 continue  # The build reports a list it cannot read.
             names += [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
         if not names:
             names = [attrs[key] for key in ("path", "src", "file", "dir") if attrs.get(key)][:1]
 
-        for target in (base / name for name in names for base in (ROOT, folder)):
+        for target in (ROOT / name for name in names):
             if target.is_dir():
                 yield from sorted(item for item in target.iterdir() if item.suffix in {".md", ".markdown"})
             else:
@@ -1782,7 +1789,7 @@ def _with_includes(input_paths: list[str]) -> Iterator[Path]:
         seen.add(path)
         yield path
         if path.is_file():
-            pending += _include_targets(path.read_text(encoding="utf-8", errors="ignore"), path.parent)
+            pending += _include_targets(path.read_text(encoding="utf-8", errors="ignore"))
 
 
 def _includes_disclosure(input_paths: list[str]) -> bool:
@@ -1798,6 +1805,7 @@ class CitationReport:
     missing: list[dict[str, Any]] = field(default_factory=list)
     broken: dict[str, str] = field(default_factory=dict)  # Profiles that can't be read, and why.
     skipped: list[str] = field(default_factory=list)  # Profiles that this check can't cover.
+    absent: list[str] = field(default_factory=list)  # Files that a profile uses and that don't exist.
 
 
 def find_missing_citations(profile_name: str | None = None) -> CitationReport:
@@ -1860,7 +1868,14 @@ def find_missing_citations(profile_name: str | None = None) -> CitationReport:
             continue
 
         known = _metadata_bibliography_keys(metadata, name)
-        paths = [path for path in _with_includes(inputs) if path.is_file()]
+        paths = []
+        for path in _with_includes(inputs):
+            if path.is_file():
+                paths.append(path)
+            elif not path.exists() and not path.is_relative_to(BUILD_DIR.resolve()):  # Builds write that folder.
+                shown = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else str(path)
+                if shown not in report.absent:
+                    report.absent.append(shown)
         add_missing(name, paths, known, files)
         used.update(paths)
         all_known |= known
@@ -1887,13 +1902,15 @@ def check_citations(profile_name: str | None, *, as_json: bool = False) -> bool:
     drafts = [item for item in report.missing if not item["profile"]]
     for text in report.skipped:
         print(f"-- Warning: {text}")
+    for name in report.absent:
+        print(f"-- Warning: {name} was not checked: there is no such file")
     for text in report.broken.values():
         print(f"!! {text[0].upper()}{text[1:]}")
     if built:
         print("!! Citations that are not in the bibliography:")
         for text in commit_check.describe(built):
             print(f"   - {text}")
-    elif report.skipped or report.broken:
+    elif report.skipped or report.broken or report.absent:
         print("-- Nothing is missing in what could be checked.")
     else:
         print("-- Every citation is in the bibliography.")
