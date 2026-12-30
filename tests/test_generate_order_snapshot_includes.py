@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 
 import pytest
@@ -94,3 +97,61 @@ def test_build_include_node_expands_directory_targets(temp_root):
     ]
     assert all(child.kind == "include-file" for child in node.children)
     assert all(child.children == [] for child in node.children)
+
+
+@pytest.mark.parametrize("attrs", [
+    {"path": "parts", "mode": "dir"},
+    {"path": "parts", "data-mode": "dir"},
+    {"path": "parts/"},
+    {"src": "parts"},
+])
+def test_path_naming_a_folder_is_expanded_like_dir(temp_root, attrs):
+    (temp_root / "parts").mkdir()
+    for name in ("b.md", "a.md", "notes.txt"):
+        (temp_root / "parts" / name).write_text("Body\n", encoding="utf-8")
+
+    class DummyOrder:
+        def label_for(self, rel_path: str) -> str:
+            return rel_path
+
+    def build(attributes):
+        block = gos.IncludeBlock(None, ["include"], attributes, "a.md", 1)
+        return gos._build_include_node(block, temp_root, 1, 2, DummyOrder(), set())
+
+    node = build(attrs)
+    assert node.note is None
+    assert "(directory" in node.label
+    assert [child.path for child in node.children] == ["parts/a.md", "parts/b.md"]
+    assert node.children == build({"dir": "parts"}).children
+
+
+@pytest.mark.parametrize("attrs", [{"path": "gone", "mode": "dir"}, {"path": "gone/"}, {"src": "gone/"}])
+def test_missing_folder_in_path_is_noted(temp_root, attrs):
+    block = gos.IncludeBlock(None, ["include"], attrs, "a.md", 1)
+    node = gos._build_include_node(block, temp_root, 1, 2, None, set())
+    assert node.note == f"Directory not found: {attrs.get('path') or attrs['src']}"
+    assert "(directory" in node.label
+    assert node.children == []
+
+
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc is required")
+def test_build_succeeds_with_a_folder_in_path(tmp_path):
+    (tmp_path / "parts").mkdir()
+    for name, text in {
+        "book-order.txt": "a.md\n",
+        "metadata.yaml": "title: T\nlang: en-US\n",
+        "iasp-config.yaml": "toc:\n  enabled: false\n",
+        "a.md": '# A\n\n::: {.include path="parts" mode="dir"}\n:::\n',
+        "parts/p.md": "Text from the folder.\n",
+    }.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, "-m", "iasp_tooling.cli", "--project-root", str(tmp_path), "docx"],
+        cwd=PROJECT_ROOT, env={**os.environ, "PYTHONPATH": str(PROJECT_ROOT)}, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "parts/p.md" in (tmp_path / "build" / "book-order.generated.md").read_text(encoding="utf-8")
+    docx = next((tmp_path / "build").rglob("*.docx"))
+    plain = subprocess.run(["pandoc", str(docx), "-t", "plain"], check=True, capture_output=True, text=True).stdout
+    assert "Text from the folder." in plain
