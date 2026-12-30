@@ -71,10 +71,12 @@ def _missing_in(index: Path, top: Path, project: Path, folder: Path) -> list[dic
         raise GitError(f"the citation check failed:\n{result.stdout}{result.stderr}") from None
 
 
-def _places(missing: Iterable[dict[str, Any]]) -> dict[str, set[str]]:
-    places: dict[str, set[str]] = {}
+def _places(missing: Iterable[dict[str, Any]]) -> dict[tuple[str | None, str], set[str]]:
+    """The files that cite each missing key, by profile: each has its own bibliography."""
+
+    places: dict[tuple[str | None, str], set[str]] = {}
     for item in missing:
-        places.setdefault(item["key"], set()).add(item["path"])
+        places.setdefault((item["profile"], item["key"]), set()).add(item["path"])
     return places
 
 
@@ -82,19 +84,23 @@ def added(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> list[dic
     """The results in ``after`` that are new, not counting files that only moved."""
 
     old, new = _places(before), _places(after)
-    return [
-        item
-        for item in after
-        if item["path"] not in old.get(item["key"], ()) and len(new[item["key"]]) > len(old.get(item["key"], ()))
-    ]
+
+    def is_new(item: dict[str, Any]) -> bool:
+        cited = item["profile"], item["key"]
+        return item["path"] not in old.get(cited, ()) and len(new[cited]) > len(old.get(cited, ()))
+
+    return [item for item in after if is_new(item)]
 
 
 def describe(missing: Iterable[dict[str, Any]]) -> list[str]:
     """One line for each citation, however many profiles include it."""
 
-    lines = (f"{item['key']}: {item['path']}:{item['line']} (not in {', '.join(item['bibliography']) or 'the metadata'})"
-             for item in missing)
-    return list(dict.fromkeys(lines))
+    def reason(item: dict[str, Any]) -> str:
+        if item["bibliography"]:
+            return f"not in {', '.join(item['bibliography'])}"
+        return f"profile '{item['profile']}' has no bibliography file"
+
+    return list(dict.fromkeys(f"{item['key']}: {item['path']}:{item['line']} ({reason(item)})" for item in missing))
 
 
 def check(root: Path, read_keys: Callable[[Path], set[str]]) -> bool:

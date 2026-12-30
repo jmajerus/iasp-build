@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -157,3 +161,22 @@ def test_off_unless_set_and_can_be_skipped(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv(zotero_check.SKIP_ENV, "1")
     assert check(tmp_path, {"bibliography": {"zotero": {"collection": "Mine", "url": "http://127.0.0.1:9"}}})
     assert "not compared" not in capsys.readouterr().out
+
+
+def test_a_stopped_build_has_not_run_hooks_or_generated_files(zotero, tmp_path):
+    hook = tmp_path / "scripts" / "pre_build_hooks" / "hook.py"
+    hook.parent.mkdir(parents=True)
+    hook.write_text("open('hook-ran', 'w')\n", encoding="utf-8")
+    settings = config(zotero, wait=0) | {"layout": {"running_headers": {"body": True}}}
+    (tmp_path / "iasp-config.yaml").write_text(json.dumps(settings), encoding="utf-8")
+    (tmp_path / "metadata.yaml").write_text("title: T\n", encoding="utf-8")
+    (tmp_path / "book-order.txt").write_text("a.md\n", encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in {"IASP_CONFIG_PATH", "BUILD_PROFILE"}}
+    result = subprocess.run(
+        [sys.executable, "-m", "iasp_tooling.cli", "--project-root", str(tmp_path), "epub"],
+        env=env | {"PYTHONPATH": str(Path(__file__).resolve().parents[1])}, capture_output=True, text=True,
+    )
+    assert result.returncode == 1
+    assert "does not match the Zotero collection" in result.stdout
+    assert not (tmp_path / "hook-ran").exists()
+    assert [path.name for path in tmp_path.rglob("*") if path.is_file() and "build" in path.relative_to(tmp_path).parts] == []

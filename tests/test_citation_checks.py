@@ -131,9 +131,30 @@ def test_drafts_are_listed_without_failing_and_notes_are_left_alone(tmp_path):
     assert "someone" not in result.stdout and "idea2005" not in result.stdout
 
 
-def test_a_project_without_a_bibliography_passes(tmp_path):
-    write(tmp_path, {"book-order.txt": "a.md\n", "metadata.yaml": "title: T\n", "a.md": "Hi @name\n"})
-    assert iasp(tmp_path, "check-citations").returncode == 0
+PROFILES = json.dumps({"default": {}, "annex": {"order_file": "book-order.txt", "metadata": ["metadata.yaml"]}})
+
+
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc is required")
+@pytest.mark.parametrize(("profile", "bibliography", "passes"), [
+    ("default", "", False),
+    ("default", "bibliography: []\n", False),
+    ("default", "bibliography: references.bib\n", True),
+    ("annex", "", True),  # The builder gives other profiles references.bib.
+    ("annex", "bibliography: []\n", False),
+])
+def test_agrees_with_the_build_about_which_bibliography_applies(tmp_path, profile, bibliography, passes):
+    write(tmp_path, {
+        "book-order.txt": "a.md\n",
+        "a.md": "# A\n\n[@smith2001]\n",
+        "metadata.yaml": f"title: T\nlang: en-US\n{bibliography}",
+        "references.bib": bib("smith2001"),
+        "build-profiles.json": PROFILES,
+        "iasp-config.yaml": "toc:\n  enabled: false\n",
+    })
+    result = iasp(tmp_path, "check-citations", "--profile", profile)
+    assert (result.returncode == 0) == passes, result.stdout
+    assert passes or f"profile '{profile}' has no bibliography file" in result.stdout
+    assert (iasp(tmp_path, "--profile", profile, "docx").returncode == 0) == passes
 
 
 # --- check-commit ------------------------------------------------------------
@@ -148,6 +169,10 @@ def test_only_new_problems_count_and_moves_do_not():
     assert commit_check.added(old, [item("a", "moved.md")]) == []
     assert commit_check.added(old, [*old, item("a", "two.md")]) == [item("a", "two.md")]
     assert commit_check.added(old, [*old, item("b", "one.md")]) == [item("b", "one.md")]
+
+    # The same citation can go missing from another profile's bibliography.
+    annex = item("a", "one.md") | {"profile": "annex", "bibliography": ["annex.bib"]}
+    assert commit_check.added(old, [*old, annex]) == [annex]
 
 
 class Repo:

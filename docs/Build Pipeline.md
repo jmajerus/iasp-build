@@ -543,7 +543,7 @@ bibliography:
     collection: "Manuscripts/My Book"  # name, path or key
 ```
 
-If they differ, the build waits for the automatic export, then stops and lists the entries. If Zotero isn't running, as on another computer or in CI, the build prints a warning and uses the file as it is.
+If they differ, the build waits for the automatic export, then stops and lists the entries. This comes first, before pre-build hooks run or any file is generated. If Zotero isn't running, as on another computer or in CI, the build prints a warning and uses the file as it is.
 
 | Setting | Default | Meaning |
 |---------|---------|---------|

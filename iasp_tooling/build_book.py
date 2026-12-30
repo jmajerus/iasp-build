@@ -1634,15 +1634,25 @@ def bibliography_file_keys(path: Path) -> set[str]:
         return set()  # Pandoc reports a bibliography it cannot read.
 
 
-def _metadata_bibliography_keys(metadata: dict[str, Any]) -> set[str]:
-    """Citation keys in the bibliography that ``metadata`` gives Pandoc."""
+def _bibliography_files(metadata: dict[str, Any], profile_name: str) -> list[str]:
+    """The bibliography files Pandoc gets for a profile (see append_metadata_files).
+
+    Only a profile other than the default gets references.bib without naming
+    it, and an empty ``bibliography`` turns that off.
+    """
+
+    if "bibliography" not in metadata:
+        return [] if profile_name == "default" else [path.name for path in BIBLIOGRAPHY_FILES]
+    value = metadata["bibliography"] or []
+    return [str(item) for item in (value if isinstance(value, list) else [value])]
+
+
+def _metadata_bibliography_keys(metadata: dict[str, Any], profile_name: str) -> set[str]:
+    """Citation keys that Pandoc can resolve for a profile with ``metadata``."""
 
     keys = _csl_reference_keys(metadata)
-    value = metadata.get("bibliography")
-    if not value:
-        return keys | collect_bibliography_keys()
-    for item in value if isinstance(value, list) else [value]:
-        keys |= bibliography_file_keys(ROOT / str(item))
+    for name in _bibliography_files(metadata, profile_name):
+        keys |= bibliography_file_keys(ROOT / name)
     return keys
 
 
@@ -1775,18 +1785,12 @@ def find_missing_citations(profile_name: str | None = None) -> list[dict[str, An
             print(f"-- Warning: profile '{name}' was not checked: no order file at {exc}")
             continue
 
-        value = metadata.get("bibliography")
-        files = [str(item) for item in (value if isinstance(value, list) else [value])] if value else []
-        if not files and "references" not in metadata:
-            # The builder's default. Without it, the project has no bibliography.
-            files = [path.name for path in BIBLIOGRAPHY_FILES if path.exists()]
-            if not files:
-                continue
+        files = _bibliography_files(metadata, name)
         if any("://" in item for item in files):
             print(f"-- Warning: profile '{name}' was not checked: its bibliography is a web address")
             continue
 
-        known = _metadata_bibliography_keys(metadata)
+        known = _metadata_bibliography_keys(metadata, name)
         paths = [path for path in _with_includes(flatten_nodes(walk_order_entries(order, ROOT))) if path.is_file()]
         add_missing(name, paths, known, files)
         used.update(paths)
@@ -1842,7 +1846,7 @@ def warn_missing_metadata(input_paths: list[str]) -> None:
     hint = "" if name == "default" or (PROFILE and PROFILE.extends) else ', or add "extends": "default" to the profile'
 
     if not metadata.get("csl"):
-        bib_keys = _metadata_bibliography_keys(metadata)
+        bib_keys = _metadata_bibliography_keys(metadata, name)
         if any(key in bib_keys for _path, _line, key, _text in iter_citations(input_paths)):
             print(
                 f"-- Warning: profile '{name}' has citations but no citation style, so Pandoc uses its "
@@ -3689,11 +3693,12 @@ def main(argv: list[str] | None = None) -> None:
         )
         sys.exit(1)
 
+    # Before anything generates files or runs the project's own scripts.
+    if not zotero_check.check(ROOT, CONFIG):
+        sys.exit(1)
     maybe_sync_vscode_tasks()
     apply_layout_overrides_from_config()
     run_pre_build_hooks()
-    if not zotero_check.check(ROOT, CONFIG):
-        sys.exit(1)
     update_build_metadata(build_stage)
     action()
 
