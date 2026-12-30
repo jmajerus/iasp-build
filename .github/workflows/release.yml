@@ -191,7 +191,13 @@ jobs:
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
+          # Put the match table's versions above the generated notes. Tags from
+          # before the release script have no such line.
+          notes=()
+          if table=$(python -c "import json; from iasp_tooling.scripts.release import TABLE_TARGET, _describe; print(_describe(json.loads(TABLE_TARGET.read_bytes())))"); then
+            notes=(--notes "AI model list: $table")
+          fi
           gh release create "$TAG" dist/* \
             --target "$(git rev-parse HEAD)" \
             --title "$TAG" \
-            --generate-notes
+            --generate-notes "${notes[@]}"
