@@ -3702,14 +3702,20 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(1)
 
     # Before anything generates files or runs the project's own scripts.
-    if not zotero_check.check(ROOT, CONFIG):
+    warnings: list[str] = []
+    if not zotero_check.check(ROOT, CONFIG, warnings=warnings):
         sys.exit(1)
     apply_profile(profile)
     maybe_sync_vscode_tasks()
     apply_layout_overrides_from_config()
     run_pre_build_hooks()
     update_build_metadata(build_stage)
-    action()
+    try:
+        action()
+    finally:
+        # Said once already, but by now a long way up.
+        for text in warnings:
+            print(f"\n-- Warning: {text}")
 
 
 if __name__ == "__main__":

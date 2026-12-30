@@ -543,7 +543,9 @@ bibliography:
     collection: "Manuscripts/My Book"  # name, path or key
 ```
 
-If they differ, the build waits for the automatic export, then stops and lists the entries. This comes first, before pre-build hooks run or any file is generated. If Zotero isn't running, as on another computer or in CI, the build prints a warning and uses the file as it is.
+If they differ, the build waits for the automatic export, then stops and lists the entries. This comes first, before pre-build hooks run or any file is generated. The build also stops if Zotero isn't running, or is running but can't export the collection. For a computer without Zotero, or CI, set `when_unavailable: warn`.
+
+Without this setting, `references.bib` is an ordinary file that you maintain yourself, and nothing contacts Zotero. With it, make every change in Zotero: entries added to the file by hand count as a difference, and the next export overwrites them. Keep such entries in a second file, and list both under `bibliography` in the metadata.
 
 | Setting | Default | Meaning |
 |---------|---------|---------|
@@ -552,10 +554,11 @@ If they differ, the build waits for the automatic export, then stops and lists t
 | `file` | `references.bib` | The exported file |
 | `format` | `bibtex` | `bibtex` or `biblatex`, as the export uses |
 | `wait` | `15` | Seconds to wait for the automatic export |
-| `when_stale` | `stop` | `warn` builds anyway |
+| `when_stale` | `stop` | `warn` builds with a file that doesn't match |
+| `when_unavailable` | `stop` | `warn` builds when Zotero isn't running. Any other failure still stops the build |
 | `url` | `http://127.0.0.1:23119` | Where Zotero listens |
 
-For more than one exported file, make `zotero` a list. Set `SKIP_ZOTERO_CHECK=1` to build once without the check.
+For more than one exported file, make `zotero` a list. Set `SKIP_ZOTERO_CHECK=1` to build once without the check. A build that goes on without a match repeats the warning at the end of its output.
 
 Web addresses, DOIs, journal names, notes and file links are not compared, because they depend on each export's settings. The build never writes the file for the same reason: a direct export can lack fields that the automatic one includes.
 

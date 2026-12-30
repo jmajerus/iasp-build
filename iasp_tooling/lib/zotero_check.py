@@ -15,6 +15,7 @@ Settings, in iasp-config.yaml:
 
 from __future__ import annotations
 
+import http.client
 import json
 import math
 import os
@@ -34,7 +35,7 @@ from .bibtex import Entry, parse_entries
 DEFAULT_URL = "http://127.0.0.1:23119"
 DEFAULT_WAIT = 15
 SKIP_ENV = "SKIP_ZOTERO_CHECK"
-SETTINGS = {"collection", "library", "file", "format", "wait", "when_stale", "url"}
+SETTINGS = {"collection", "library", "file", "format", "wait", "when_stale", "when_unavailable", "url"}
 
 # Fields that depend on the export's settings (web addresses, DOIs, journal
 # abbreviations, notes, files), so a difference does not mean the file is old.
@@ -44,8 +45,12 @@ SETTINGS_FIELDS = {
 }
 
 
-class Unavailable(Exception):
-    """Zotero can't be asked right now."""
+class ZoteroError(Exception):
+    """Zotero is running, but didn't give a usable answer."""
+
+
+class NotRunning(Exception):
+    """Zotero can't be reached, which is normal on a computer without it."""
 
 
 class SettingsError(Exception):
@@ -80,13 +85,15 @@ def _request(url: str, body: dict[str, Any] | None = None) -> str:
                 text = response.read().decode("utf-8")
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
-                raise Unavailable("Zotero is running, but Better BibTeX did not answer") from exc
-            raise Unavailable(f"Zotero answered with error {exc.code}") from exc
-        except (OSError, ValueError) as exc:
-            raise Unavailable("Zotero is not running") from exc
+                raise ZoteroError("Zotero is running, but Better BibTeX did not answer. Is it installed?") from exc
+            raise ZoteroError(f"Zotero answered with error {exc.code}") from exc
+        except urllib.error.URLError as exc:  # No connection was made.
+            raise NotRunning(f"Zotero is not running, or not at {url.split('/better-bibtex')[0]}") from exc
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            raise ZoteroError(f"Zotero stopped answering ({type(exc).__name__})") from exc
         if text.strip():
             return text
-    raise Unavailable("Zotero returned an empty export")
+    raise ZoteroError("Zotero kept returning an empty answer")
 
 
 def _find_collection(url: str, library: Any, wanted: str) -> tuple[int, str, str]:
@@ -102,7 +109,7 @@ def _find_collection(url: str, library: Any, wanted: str) -> tuple[int, str, str
             raise SettingsError(f"Zotero has no library '{library}'. It has: {names}")
         collections = {item["key"]: item for item in chosen[0].get("collections") or []}
     except (KeyError, IndexError, TypeError, ValueError) as exc:
-        raise Unavailable("Better BibTeX gave an unexpected answer") from exc
+        raise ZoteroError("Better BibTeX gave an unexpected answer") from exc
 
     def path(key: str) -> str:
         names: list[str] = []
@@ -158,22 +165,23 @@ def _settings(config: dict[str, Any]) -> list[dict[str, Any]]:
             raise SettingsError(f"bibliography.zotero has unknown settings: {', '.join(sorted(map(str, unknown)))}")
         if entry.get("format", "bibtex") not in ("bibtex", "biblatex"):
             raise SettingsError("bibliography.zotero.format must be bibtex or biblatex")
-        if entry.get("when_stale", "stop") not in ("stop", "warn"):
-            raise SettingsError("bibliography.zotero.when_stale must be stop or warn")
+        for name in ("when_stale", "when_unavailable"):
+            if entry.get(name, "stop") not in ("stop", "warn"):
+                raise SettingsError(f"bibliography.zotero.{name} must be stop or warn")
         wait = entry.get("wait", DEFAULT_WAIT)
         if isinstance(wait, bool) or not isinstance(wait, (int, float)) or not 0 <= wait < math.inf:
             raise SettingsError("bibliography.zotero.wait must be a number of seconds")
     return entries
 
 
-def _check_one(root: Path, entry: dict[str, Any], sleep: Callable[[float], None]) -> bool:
+def _check_one(root: Path, entry: dict[str, Any], sleep: Callable[[float], None], warnings: list[str]) -> bool:
     name = str(entry.get("file") or "references.bib")
     url = str(entry.get("url") or DEFAULT_URL).rstrip("/")
     library, key, collection = _find_collection(url, entry.get("library"), str(entry["collection"]))
     export = _request(f"{url}/better-bibtex/export/collection?/{library}/{quote(key)}.{entry.get('format', 'bibtex')}")
     total = sum(1 for _ in parse_entries(export))
     if not total:
-        raise Unavailable("Zotero's export had no entries")
+        raise ZoteroError(f"the export of {collection} had no entries")
 
     def differences() -> Differences:
         path = root / name
@@ -192,7 +200,8 @@ def _check_one(root: Path, entry: dict[str, Any], sleep: Callable[[float], None]
         return True
 
     warn = entry.get("when_stale", "stop") == "warn"
-    print(f"{'-- Warning:' if warn else '!!'} {name} does not match the Zotero collection {collection}:")
+    summary = f"{name} does not match the Zotero collection {collection}"
+    print(f"{'-- Warning:' if warn else '!!'} {summary}:")
     if found.only_zotero:
         print(f"   - only in Zotero: {_shorten(found.only_zotero)}")
     if found.only_file:
@@ -200,29 +209,61 @@ def _check_one(root: Path, entry: dict[str, Any], sleep: Callable[[float], None]
     if found.changed:
         print(f"   - different: {_shorten([f'{k} ({chr(44).join(v)})' for k, v in found.changed.items()])}")
     print(f"   Export the collection to {name} again, or check its automatic export in Zotero's Better BibTeX settings.")
-    if not warn:
-        print(f"   To build without this check: {SKIP_ENV}=1")
+    if warn:
+        warnings.append(f"{summary}.")
+    else:
+        print(f"   To build once without this check: {SKIP_ENV}=1")
     return warn
 
 
-def check(root: Path, config: dict[str, Any], *, required: bool = False, sleep: Callable[[float], None] = time.sleep) -> bool:
-    """Whether the build can go on. ``required`` is for running only this check."""
+def check(
+    root: Path,
+    config: dict[str, Any],
+    *,
+    required: bool = False,
+    warnings: list[str] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bool:
+    """Whether the build can go on.
 
-    if not required and os.environ.get(SKIP_ENV) == "1":
-        return True
+    Adds to ``warnings`` what let it go on without a match, to repeat after
+    the build's output. ``required`` is for running only this check, which
+    then has to succeed.
+    """
+
+    warnings = [] if warnings is None else warnings
     try:
+        if not required and os.environ.get(SKIP_ENV) == "1":
+            section = config.get("bibliography")
+            if isinstance(section, dict) and section.get("zotero"):
+                warnings.append(f"the bibliography was not compared with Zotero ({SKIP_ENV}=1).")
+                print(f"-- Warning: {warnings[-1]}")
+            return True
+
         entries = _settings(config)
         if not entries and required:
             print("!! No Zotero collection is set. Add bibliography.zotero.collection to iasp-config.yaml.")
             return False
         ok = True
         for entry in entries:
+            name = entry.get("file") or "references.bib"
             try:
-                ok = _check_one(root, entry, sleep) and ok
-            except Unavailable as exc:
-                name = entry.get("file") or "references.bib"
-                print(f"{'!!' if required else '-- Warning:'} {name} was not compared with Zotero: {exc}.")
-                ok = ok and not required
+                ok = _check_one(root, entry, sleep, warnings) and ok
+            except NotRunning as exc:
+                if not required and entry.get("when_unavailable", "stop") == "warn":
+                    warnings.append(f"{name} was not compared with Zotero: {exc}.")
+                    print(f"-- Warning: {warnings[-1]}")
+                    continue
+                ok = False
+                print(f"!! {name} could not be compared with Zotero: {exc}.")
+                if not required:
+                    print(f"   Start Zotero and build again. To build once without this check: {SKIP_ENV}=1")
+                    print("   For a computer without Zotero, set bibliography.zotero.when_unavailable to warn.")
+            except ZoteroError as exc:
+                ok = False
+                print(f"!! {name} could not be compared with Zotero: {exc}.")
+                if not required:
+                    print(f"   To build once without this check: {SKIP_ENV}=1")
         return ok
     except SettingsError as exc:
         print(f"!! iasp-config.yaml: {exc}.")

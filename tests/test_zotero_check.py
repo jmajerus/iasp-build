@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -53,6 +54,10 @@ def zotero(monkeypatch):
 
         def do_GET(self):
             server.requests.append(self.path)
+            if server.drop:
+                return self.connection.close()
+            if server.status != 200:
+                return self.send_error(server.status)
             if server.empty:
                 server.empty -= 1
                 return self.answer("")
@@ -62,7 +67,7 @@ def zotero(monkeypatch):
             pass
 
     server = HTTPServer(("127.0.0.1", 0), Handler)
-    server.requests, server.empty, server.export = [], 0, EXPORT
+    server.requests, server.empty, server.export, server.status, server.drop = [], 0, EXPORT, 200, False
     server.url = f"http://127.0.0.1:{server.server_port}"
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setattr(zotero_check.time, "sleep", lambda seconds: None)
@@ -70,6 +75,14 @@ def zotero(monkeypatch):
     yield server
     server.shutdown()
     server.server_close()
+
+
+def run_build(root, *args):
+    env = {k: v for k, v in os.environ.items() if k not in {"IASP_CONFIG_PATH", "BUILD_PROFILE", zotero_check.SKIP_ENV}}
+    return subprocess.run(
+        [sys.executable, "-m", "iasp_tooling.cli", "--project-root", str(root), *args],
+        env=env | {"PYTHONPATH": str(Path(__file__).resolve().parents[1])}, capture_output=True, text=True,
+    )
 
 
 def config(server, **settings):
@@ -113,8 +126,10 @@ def test_waits_for_the_automatic_export(zotero, tmp_path):
 
 
 def test_when_stale_can_be_a_warning(zotero, tmp_path, capsys):
-    assert check(tmp_path, config(zotero, when_stale="warn", wait=0))
+    warnings: list[str] = []
+    assert check(tmp_path, config(zotero, when_stale="warn", wait=0), warnings=warnings)
     assert "-- Warning: references.bib does not match" in capsys.readouterr().out
+    assert warnings == ["references.bib does not match the Zotero collection Books/Mine."]
 
 
 def test_an_empty_answer_is_asked_again(zotero, tmp_path):
@@ -123,18 +138,35 @@ def test_an_empty_answer_is_asked_again(zotero, tmp_path):
     assert check(tmp_path, config(zotero), required=True)
 
 
-def test_an_export_that_stays_empty_is_not_a_difference(zotero, tmp_path, capsys):
+@pytest.mark.parametrize(("fault", "message"), [
+    ({"empty": 99}, "Zotero kept returning an empty answer"),
+    ({"status": 404}, "Better BibTeX did not answer"),
+    ({"status": 500}, "error 500"),
+    ({"drop": True}, "Zotero stopped answering"),
+    ({"export": "% nothing here"}, "had no entries"),
+])
+def test_a_running_zotero_that_fails_always_stops_the_build(zotero, tmp_path, capsys, fault, message):
     (tmp_path / "references.bib").write_text(FILE, encoding="utf-8")
-    zotero.empty = 99
-    assert check(tmp_path, config(zotero))
-    assert "was not compared with Zotero: Zotero returned an empty export" in capsys.readouterr().out
+    vars(zotero).update(fault)
+    assert not check(tmp_path, config(zotero, when_unavailable="warn", when_stale="warn"))
+    output = capsys.readouterr().out
+    assert "!! references.bib could not be compared with Zotero" in output and message in output
+    assert "SKIP_ZOTERO_CHECK=1" in output
 
 
-def test_zotero_not_running_warns_unless_only_checking(tmp_path, capsys):
-    settings = {"bibliography": {"zotero": {"collection": "Mine", "url": "http://127.0.0.1:9"}}}
-    assert check(tmp_path, settings)
+def test_zotero_not_running_stops_unless_set_to_warn(tmp_path, capsys):
+    entry = {"collection": "Mine", "url": "http://127.0.0.1:9"}
+    assert not check(tmp_path, {"bibliography": {"zotero": entry}})
+    output = capsys.readouterr().out
+    assert "!! references.bib could not be compared with Zotero: Zotero is not running" in output
+    assert "Start Zotero and build again" in output and "when_unavailable" in output
+
+    warnings: list[str] = []
+    lenient = {"bibliography": {"zotero": entry | {"when_unavailable": "warn"}}}
+    assert check(tmp_path, lenient, warnings=warnings)
     assert "-- Warning: references.bib was not compared with Zotero: Zotero is not running" in capsys.readouterr().out
-    assert not check(tmp_path, settings, required=True)
+    assert len(warnings) == 1
+    assert not check(tmp_path, lenient, required=True)
 
 
 @pytest.mark.parametrize("name", ["Mine", "Books/Mine", "BBBB2222"])
@@ -148,6 +180,7 @@ def test_a_collection_can_be_a_name_path_or_key(zotero, name):
     ({"library": "Other"}, "no library 'Other'"),
     ({"colection": "x"}, "unknown settings: colection"),
     ({"when_stale": "maybe"}, "when_stale must be"),
+    ({"when_unavailable": "maybe"}, "when_unavailable must be"),
     ({"wait": "soon"}, "wait must be"),
     ({"wait": float("inf")}, "wait must be"),
     ({"wait": float("nan")}, "wait must be"),
@@ -158,11 +191,30 @@ def test_wrong_settings_stop_the_build(zotero, tmp_path, capsys, settings, messa
 
 
 def test_off_unless_set_and_can_be_skipped(tmp_path, monkeypatch, capsys):
+    settings = {"bibliography": {"zotero": {"collection": "Mine", "url": "http://127.0.0.1:9"}}}
     assert check(tmp_path, {})
+    assert capsys.readouterr().out == ""
     assert not check(tmp_path, {}, required=True)
+
     monkeypatch.setenv(zotero_check.SKIP_ENV, "1")
-    assert check(tmp_path, {"bibliography": {"zotero": {"collection": "Mine", "url": "http://127.0.0.1:9"}}})
-    assert "not compared" not in capsys.readouterr().out
+    assert check(tmp_path, {}) and check(tmp_path, settings)
+    assert capsys.readouterr().out.count("was not compared with Zotero (SKIP_ZOTERO_CHECK=1)") == 1
+
+
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="Pandoc is required")
+@pytest.mark.parametrize("text", ["Text.", "[@nosuch2000]"])
+def test_a_warning_is_repeated_at_the_end_of_the_build(tmp_path, text):
+    (tmp_path / "iasp-config.yaml").write_text(json.dumps({
+        "toc": {"enabled": False},
+        "bibliography": {"zotero": {"collection": "Mine", "url": "http://127.0.0.1:9", "when_unavailable": "warn"}},
+    }), encoding="utf-8")
+    (tmp_path / "metadata.yaml").write_text("title: T\nlang: en-US\n", encoding="utf-8")
+    (tmp_path / "book-order.txt").write_text("a.md\n", encoding="utf-8")
+    (tmp_path / "a.md").write_text(f"# A\n\n{text}\n", encoding="utf-8")
+    result = run_build(tmp_path, "docx")
+    assert result.returncode == (text != "Text.")  # The second build fails, and still says it.
+    assert result.stdout.count("references.bib was not compared with Zotero") == 2
+    assert "was not compared with Zotero" in result.stdout.rstrip().splitlines()[-1]
 
 
 def test_a_stopped_build_has_not_run_hooks_or_generated_files(zotero, tmp_path):
@@ -176,11 +228,7 @@ def test_a_stopped_build_has_not_run_hooks_or_generated_files(zotero, tmp_path):
     )
     (tmp_path / "metadata.yaml").write_text("title: T\nlang: en-US\n", encoding="utf-8")
     before = sorted(tmp_path.rglob("*"))
-    env = {k: v for k, v in os.environ.items() if k not in {"IASP_CONFIG_PATH", "BUILD_PROFILE"}}
-    result = subprocess.run(
-        [sys.executable, "-m", "iasp_tooling.cli", "--project-root", str(tmp_path), "--profile", "annex", "epub"],
-        env=env | {"PYTHONPATH": str(Path(__file__).resolve().parents[1])}, capture_output=True, text=True,
-    )
+    result = run_build(tmp_path, "--profile", "annex", "epub")
     assert result.returncode == 1
     assert "does not match the Zotero collection" in result.stdout
     assert sorted(tmp_path.rglob("*")) == before
