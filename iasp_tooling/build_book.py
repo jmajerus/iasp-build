@@ -27,6 +27,11 @@ Usage:
 
     python build_book.py quote-playground  # tiny fixture for quote styling
 
+    python build_book.py check-citations [--json]  # citations missing from the bibliography
+    python build_book.py check-commit   # the same, for what is about to be committed
+    python build_book.py install-hook   # run check-commit before every commit
+    python build_book.py check-zotero   # compare the bibliography with Zotero
+
 Environment Variables:
     OPTIMIZE_PDF=0          Disable post-processing PDF optimization (enabled by
                             default). Linearization is required for Adobe Document
@@ -36,8 +41,11 @@ Environment Variables:
     BUILD_PROFILE=name      Select a named build profile from build-profiles.json
     
     SKIP_EPUBCHECK=1        Skip EPUB validation after building
+
+    SKIP_ZOTERO_CHECK=1     Build without comparing the bibliography with Zotero
 """
 
+import contextlib
 import copy
 import itertools
 import json
@@ -48,8 +56,8 @@ import shutil
 import subprocess
 import tempfile
 import zipfile
-from collections.abc import Iterator
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Iterator
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -57,8 +65,9 @@ from xml.etree import ElementTree as ET
 
 from . import __version__
 from .lib import config as iasp_config
-from .lib import layout_overrides, profile_metadata, vscode_tasks
+from .lib import commit_check, layout_overrides, profile_metadata, vscode_tasks, zotero_check
 from .lib.background_palettes import select_luma_offset
+from .lib.bibtex import bibliography_keys_from_text
 from .lib.order_sources import BookOrderData, load_book_order, normalize_path
 from .lib.container_walker import flatten_nodes, walk_order_entries, write_wrapper_metadata
 from .paths import TOOLING_ROOT, project_environment, project_root
@@ -470,10 +479,17 @@ def apply_profile(profile: BuildProfile) -> None:
 NAV_LINK_PATTERN = re.compile(r'(?P<prefix>href=")text/#(?P<ident>[^"#]+)(?P<suffix>")')
 NCX_LINK_PATTERN = re.compile(r'(?P<prefix>content src=")text/#(?P<ident>[^"#]+)(?P<suffix>")')
 ID_ATTR_PATTERN = re.compile(r'id="([^"\s]+)"')
-CITATION_PATTERN = re.compile(r'(?<![A-Za-z0-9_])@([A-Za-z0-9][\w:.-]*)')
-INCLUDE_PATH_PATTERN = re.compile(r'\{[^}\n]*\.include\b[^}\n]*\b(?:path|file|src)="([^"]+)"')
-BIB_ENTRY_START = re.compile(r'@\s*(\w+)\s*([{(])')
-BIB_NON_ENTRY_TYPES = {"comment", "string", "preamble"}
+# As Pandoc reads keys: punctuation counts only singly and inside the key, so
+# the full stop in "says @smith2004." is not part of it.
+CITATION_PATTERN = re.compile(r'(?<![\w\\])@(\w+(?:[:.#$%&\-+?<>~/]\w+)*)')
+INCLUDE_PATTERN = re.compile(r"\{([^{}]*\.include(?![\w-])[^{}]*)\}")
+FENCE_PATTERN = re.compile(r"\s*(`{3,}|~{3,})(.*)")
+ATTRIBUTE_PATTERN = re.compile(r"""([\w-]+)=(?:"([^"]*)"|'([^']*)'|([^\s"']+))""")
+# Text in which an @ does not start a citation: inline code and link targets.
+# Pandoc does read one in a bare web address, such as https://x.org/@name.
+NOT_CITATION_TEXT = re.compile(
+    r'(`+)(?!`).+?(?<!`)\1(?!`)|<\w+:[^\s<>]*>|(?<=\])\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*|^\s*\[(?!\^)[^\]]+\]:\s*\S+'
+)
 
 XHTML_NS = "http://www.w3.org/1999/xhtml"
 EPUB_NS = "http://www.idpf.org/2007/ops"
@@ -1583,104 +1599,6 @@ def enable_citations(cmd: list[str]) -> None:
         cmd += ["--lua-filter", str(REFERENCES_RUNNING_HEAD_FILTER)]
 
 
-def _split_top_level(body: str) -> list[str]:
-    """Split an entry body at commas outside braces and quotes."""
-    parts: list[str] = []
-    depth = 0
-    in_quotes = False
-    start = 0
-    for i, ch in enumerate(body):
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-        elif ch == '"' and depth == 0:
-            in_quotes = not in_quotes
-        elif ch == "," and depth == 0 and not in_quotes:
-            parts.append(body[start:i])
-            start = i + 1
-    parts.append(body[start:])
-    return parts
-
-
-def _entry_body_end(text: str, start: int, opener: str) -> int:
-    """Index of the delimiter closing an entry whose body starts at ``start``.
-
-    Braces nest everywhere, as BibTeX requires them balanced even inside
-    quoted values. Quotes, and for ``@type(...)`` entries parentheses, count
-    only at the body's top level, so `title = "A (draft)"` or a quoted `}`
-    group does not end the entry. Returns len(text) when unterminated.
-    """
-    closer = "}" if opener == "{" else ")"
-    depth = 0
-    parens = 0
-    in_quotes = False
-    for i in range(start, len(text)):
-        ch = text[i]
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            if depth == 0 and closer == "}" and not in_quotes:
-                return i
-            depth = max(depth - 1, 0)
-        elif depth == 0 and ch == '"':
-            in_quotes = not in_quotes
-        elif depth == 0 and not in_quotes and closer == ")":
-            if ch == "(":
-                parens += 1
-            elif ch == ")":
-                if parens == 0:
-                    return i
-                parens -= 1
-    return len(text)
-
-
-def bibliography_keys_from_text(text: str) -> set[str]:
-    """Citation keys a .bib text defines: each entry's key and its `ids` aliases.
-
-    BibLaTeX `ids = {old1, old2}` lists an entry's earlier keys. Pandoc's
-    citeproc resolves them, so a citekey renamed in Zotero (the old key kept in
-    Extra as `tex.ids: oldkey`) still cites until the manuscript is updated.
-    Entries are parsed whole, so one-line entries work, and @comment, @string
-    and @preamble blocks contribute nothing.
-    """
-    keys: set[str] = set()
-    pos = 0
-    while True:
-        match = BIB_ENTRY_START.search(text, pos)
-        if not match:
-            return keys
-        end = _entry_body_end(text, match.end(), match.group(2))
-        pos = end + 1
-        if match.group(1).lower() in BIB_NON_ENTRY_TYPES:
-            continue
-        parts = _split_top_level(text[match.end():end])
-        key = parts[0].strip()
-        if key:
-            keys.add(key)
-        for field_text in parts[1:]:
-            name, sep, value = field_text.partition("=")
-            if not sep or name.strip().lower() != "ids":
-                continue
-            value = value.strip()
-            if len(value) >= 2 and value[0] + value[-1] in ("{}", '""'):
-                value = value[1:-1]
-            keys.update(alias.strip() for alias in value.split(",") if alias.strip())
-
-
-def collect_bibliography_keys() -> set[str]:
-    keys: set[str] = set()
-    for bib in BIBLIOGRAPHY_FILES:
-        if not bib.exists():
-            continue
-        try:
-            text = bib.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        keys |= bibliography_keys_from_text(text)
-    return keys
-
-
 def _csl_reference_keys(value: Any) -> set[str]:
     """Keys in a CSL list: CSL JSON, or ``references`` in YAML or metadata."""
 
@@ -1691,30 +1609,77 @@ def _csl_reference_keys(value: Any) -> set[str]:
     return {str(item["id"]) for item in value if isinstance(item, dict) and item.get("id")}
 
 
-def _metadata_bibliography_keys(metadata: dict[str, Any]) -> set[str]:
-    """Citation keys in the bibliography that ``metadata`` gives Pandoc."""
+def bibliography_file_keys(path: Path) -> set[str]:
+    """Citation keys in one bibliography file; none if it can't be read."""
+
+    try:
+        text = path.read_text(encoding="utf-8")
+        if path.suffix.lower() == ".json":
+            return _csl_reference_keys(json.loads(text))
+        if path.suffix.lower() in {".yaml", ".yml"}:
+            return _csl_reference_keys(profile_metadata.load_metadata([path]))
+        return bibliography_keys_from_text(text)
+    except (OSError, ValueError):
+        return set()  # Pandoc reports a bibliography it cannot read.
+
+
+def _bibliography_files(metadata: dict[str, Any], profile_name: str) -> list[str]:
+    """The bibliography files Pandoc gets for a profile (see append_metadata_files).
+
+    Only a profile other than the default gets references.bib without naming
+    it, and an empty ``bibliography`` turns that off.
+    """
+
+    if "bibliography" not in metadata:
+        return [] if profile_name == "default" else [path.name for path in BIBLIOGRAPHY_FILES]
+    value = metadata["bibliography"] or []
+    return [str(item) for item in (value if isinstance(value, list) else [value])]
+
+
+def _metadata_bibliography_keys(metadata: dict[str, Any], profile_name: str) -> set[str]:
+    """Citation keys that Pandoc can resolve for a profile with ``metadata``."""
 
     keys = _csl_reference_keys(metadata)
-    value = metadata.get("bibliography")
-    if not value:
-        return keys | collect_bibliography_keys()
-    for item in value if isinstance(value, list) else [value]:
-        path = ROOT / str(item)
-        try:
-            text = path.read_text(encoding="utf-8")
-            if path.suffix.lower() == ".json":
-                keys |= _csl_reference_keys(json.loads(text))
-            elif path.suffix.lower() in {".yaml", ".yml"}:
-                keys |= _csl_reference_keys(profile_metadata.load_metadata([path]))
-            else:
-                keys |= bibliography_keys_from_text(text)
-        except (OSError, ValueError):
-            continue  # Pandoc reports a bibliography it cannot read.
+    for name in _bibliography_files(metadata, profile_name):
+        keys |= bibliography_file_keys(ROOT / name)
     return keys
 
 
+def _with_document_headers(metadata: dict[str, Any], profile_name: str, inputs: Iterable[Path]) -> dict[str, Any]:
+    """``metadata`` with the bibliography that the inputs' own YAML headers give the build.
+
+    Pandoc merges the inputs into one document, so the last header that names a
+    bibliography replaces the profile's for all of them. Only references.bib,
+    which the builder passes to a profile without one, outranks the headers
+    (see append_metadata_files).
+    """
+
+    result = dict(metadata)
+    for path in inputs:
+        header = profile_metadata.document_metadata(path)
+        result.update({field: header[field] for field in ("bibliography", "references") if field in header})
+    if profile_name != "default" and "bibliography" not in metadata:
+        result.pop("bibliography", None)
+    return result
+
+
+def _lines_outside_code(text: str) -> Iterator[tuple[int, str]]:
+    """The numbered lines of ``text`` that are not in a fenced code block."""
+
+    fence = ""
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        marker = FENCE_PATTERN.match(line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+        elif marker and not (marker[1][0] == "`" and "`" in marker[2]):
+            fence = marker[1]
+        else:
+            yield lineno, line
+
+
 def iter_citations(input_paths: list[str]) -> Iterator[tuple[Path, int, str, str]]:
-    """Yield ``(path, line number, key, line)`` for citations outside code fences."""
+    """Yield ``(path, line number, key, line)`` for citations outside code and link targets."""
 
     for path_str in input_paths:
         path = Path(path_str)
@@ -1723,31 +1688,21 @@ def iter_citations(input_paths: list[str]) -> Iterator[tuple[Path, int, str, str
         except OSError:
             continue
 
-        fence_active = False
-        fence_token = None
-        for lineno, line in enumerate(text.splitlines(), start=1):
-            stripped = line.strip()
-            if stripped.startswith("```") or stripped.startswith("~~~"):
-                token = stripped[:3]
-                if fence_active and token == fence_token:
-                    fence_active = False
-                    fence_token = None
-                else:
-                    fence_active = True
-                    fence_token = token
-                continue
-
-            if fence_active:
-                continue
-
-            for match in CITATION_PATTERN.finditer(line):
+        for lineno, line in _lines_outside_code(text):
+            for match in CITATION_PATTERN.finditer(NOT_CITATION_TEXT.sub(" ", line)):
                 key = match.group(1)
                 if key not in SPECIAL_CITATION_KEYS:
                     yield path, lineno, key, line
 
 
 def verify_citations(input_paths: list[str]) -> None:
-    bib_keys = collect_bibliography_keys()
+    name = PROFILE.name if PROFILE else "default"
+    try:
+        metadata = profile_metadata.load_metadata(PROFILE_METADATA_FILES)
+        metadata = _with_document_headers(metadata, name, map(Path, input_paths))
+    except profile_metadata.MetadataError:
+        return  # Pandoc reads the same files next and reports the problem.
+    bib_keys = _metadata_bibliography_keys(metadata, name)
     if not bib_keys:
         print("-- Warning: No bibliography keys found; skipping citation validation.")
         return
@@ -1769,26 +1724,201 @@ def verify_citations(input_paths: list[str]) -> None:
         print("\n!! Missing citation keys detected:")
         for rel_path, lineno, key, context in errors:
             print(f"   - {key} → {rel_path}:{lineno} :: {context}")
-        print("\nPlease add these keys to references.bib (or fix typos) before rebuilding.")
+        files = ", ".join(_bibliography_files(metadata, name)) or "the bibliography"
+        print(f"\nPlease add these keys to {files} (or fix typos) before rebuilding.")
         sys.exit(1)
+
+
+def _include_targets(text: str) -> Iterator[Path]:
+    """The files that the .include directives in ``text`` name (see lua/iasp/include.lua).
+
+    Paths start at the project root, wherever the including file is. A
+    directory stands for its Markdown files. A directive that shows its file as
+    code is left out, since nothing in that file is read as Markdown, and so is
+    one that is itself in code, as an example.
+    """
+
+    text = "\n".join(NOT_CITATION_TEXT.sub(" ", line) for _lineno, line in _lines_outside_code(text))
+
+    def split(value: str) -> list[str]:
+        return [item.strip() for item in value.split(",") if item.strip()]
+
+    for directive in INCLUDE_PATTERN.findall(text):
+        attrs = {name.removeprefix("data-"): a or b or c for name, a, b, c in ATTRIBUTE_PATTERN.findall(directive)}
+        classes = ATTRIBUTE_PATTERN.sub(" ", directive).split()
+        if (
+            attrs.get("mode") in {"code", "literal"}
+            or {".code", ".literal"} & set(classes)
+            or attrs.get("literal", "").lower() in {"1", "true", "yes", "on"}
+        ):
+            continue
+
+        names = split(next((attrs[key] for key in ("sequence", "paths", "files", "targets") if attrs.get(key)), ""))
+        lists = ("sequence-file", "paths-file", "files-file", "targets-file", "list-file")
+        for item in split(next((attrs[key] for key in lists if attrs.get(key)), "")):
+            try:
+                lines = (ROOT / item).read_text(encoding="utf-8", errors="ignore").splitlines()
+            except FileNotFoundError:
+                yield ROOT / item
+                continue
+            except OSError:
+                continue  # The build reports a list it cannot read.
+            names += [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
+        if not names:
+            names = [attrs[key] for key in ("path", "src", "file", "dir") if attrs.get(key)][:1]
+
+        for target in (ROOT / name for name in names):
+            if target.is_dir():
+                yield from sorted(item for item in target.iterdir() if item.suffix in {".md", ".markdown"})
+            else:
+                yield target
+
+
+def _with_includes(input_paths: list[str]) -> Iterator[Path]:
+    """Yield the inputs and the files they include, directly or not, once each.
+
+    Include paths that don't exist are yielded too.
+    """
+
+    pending = [Path(item) for item in input_paths]
+    seen: set[Path] = set()
+    while pending:
+        path = pending.pop(0).resolve()
+        if path in seen:
+            continue
+        seen.add(path)
+        yield path
+        if path.is_file():
+            pending += _include_targets(path.read_text(encoding="utf-8", errors="ignore"))
 
 
 def _includes_disclosure(input_paths: list[str]) -> bool:
     """Whether any input includes build/ai-disclosure.md, directly or not."""
 
-    target = AI_DISCLOSURE_INCLUDE.resolve()
-    pending = [Path(item) for item in input_paths]
-    seen: set[Path] = set()
-    while pending:
-        path = pending.pop().resolve()
-        if path == target:
-            return True
-        if path in seen or not path.is_file():
+    return AI_DISCLOSURE_INCLUDE.resolve() in _with_includes(input_paths)
+
+
+@dataclass
+class CitationReport:
+    """What find_missing_citations found."""
+
+    missing: list[dict[str, Any]] = field(default_factory=list)
+    broken: dict[str, str] = field(default_factory=dict)  # Profiles that can't be read, and why.
+    skipped: list[str] = field(default_factory=list)  # Profiles that this check can't cover.
+    absent: list[str] = field(default_factory=list)  # Files that a profile uses and that don't exist.
+
+
+def find_missing_citations(profile_name: str | None = None) -> CitationReport:
+    """Citations that a profile's bibliography does not define, for every profile or one.
+
+    Follows .include directives, which verify_citations does not: Pandoc finds
+    those only while it builds. Each missing one has ``profile``, ``path``,
+    ``line``, ``key``, ``text`` (the line itself) and ``bibliography``, a list
+    of files. Reads files and writes none.
+
+    When every profile is checked, so are drafts: Markdown that no profile uses
+    yet, in a folder that holds files one does. Their ``profile`` is None, and a
+    key in any profile's bibliography will do. Files at the project root and in
+    other folders are not drafts, since READMEs and notes are kept there.
+    """
+
+    definitions = _read_profile_definitions() or {"default": {}}
+    if profile_name and profile_name not in definitions:
+        print(f"!! Unknown build profile '{profile_name}'. Available profiles: {', '.join(sorted(definitions))}")
+        sys.exit(1)
+
+    report = CitationReport()
+    if BUILD_PROFILES_FILE.exists():
+        try:
+            readable = isinstance(json.loads(BUILD_PROFILES_FILE.read_text(encoding="utf-8")), dict)
+        except (OSError, ValueError):
+            readable = False
+        if not readable:
+            report.broken[""] = f"no profile in {BUILD_PROFILES_FILE.name} was checked: the file could not be read"
+    used: set[Path] = set()
+    all_known: set[str] = set()
+    all_files: list[str] = []
+
+    def add_missing(profile: str | None, paths: Iterable[Path], known: set[str], files: list[str]) -> None:
+        seen: set[tuple[Path, str]] = set()
+        for path, line, key, text in iter_citations([str(path) for path in paths]):
+            if key in known or (path, key) in seen:
+                continue
+            seen.add((path, key))
+            shown = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else str(path)
+            report.missing.append(
+                {"profile": profile, "path": shown, "line": line, "key": key, "text": text.strip(), "bibliography": files}
+            )
+
+    for name in [profile_name] if profile_name else definitions:
+        entry = definitions[name]
+        try:
+            metadata = _resolve_metadata(_profile_chain(name, definitions), definitions).effective
+            order = load_book_order(_resolve_profile_path(str(entry.get("order_file") or entry.get("order") or "book-order.txt")), root=ROOT)
+            inputs = flatten_nodes(walk_order_entries(order, ROOT))
+            metadata = _with_document_headers(metadata, name, map(Path, inputs))
+        except (profile_metadata.MetadataError, FileNotFoundError) as exc:
+            reason = f"there is no order file {exc}" if isinstance(exc, FileNotFoundError) else str(exc)
+            report.broken[name] = f"profile '{name}' was not checked: {reason}".replace(f"{ROOT}{os.sep}", "")
             continue
-        seen.add(path)
-        for value in INCLUDE_PATH_PATTERN.findall(path.read_text(encoding="utf-8", errors="ignore")):
-            pending += [ROOT / value, path.parent / value]
-    return False
+
+        files = _bibliography_files(metadata, name)
+        if any("://" in item for item in files):
+            report.skipped.append(f"profile '{name}' was not checked: its bibliography is a web address")
+            continue
+
+        known = _metadata_bibliography_keys(metadata, name)
+        paths = []
+        for path in _with_includes(inputs):
+            if path.is_file():
+                paths.append(path)
+            elif not path.exists() and not path.is_relative_to(BUILD_DIR.resolve()):  # Builds write that folder.
+                shown = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else str(path)
+                if shown not in report.absent:
+                    report.absent.append(shown)
+        add_missing(name, paths, known, files)
+        used.update(paths)
+        all_known |= known
+        all_files += [item for item in files if item not in all_files]
+
+    if not profile_name and all_files:
+        folders = {path.parent for path in used if path.is_relative_to(ROOT)} - {ROOT, BUILD_DIR}
+        drafts = (path for folder in sorted(folders) for path in sorted(folder.iterdir()))
+        add_missing(None, [p for p in drafts if p.suffix.lower() in ARTICLE_SUFFIXES and p not in used], all_known, all_files)
+    return report
+
+
+def check_citations(profile_name: str | None, *, as_json: bool = False) -> bool:
+    """Report missing citations without building. Drafts are listed but don't fail the check."""
+
+    if as_json:
+        with contextlib.redirect_stdout(sys.stderr):
+            report = find_missing_citations(profile_name)
+        print(json.dumps(asdict(report)))
+        return not (report.missing or report.broken)
+
+    report = find_missing_citations(profile_name)
+    built = [item for item in report.missing if item["profile"]]
+    drafts = [item for item in report.missing if not item["profile"]]
+    for text in report.skipped:
+        print(f"-- Warning: {text}")
+    for name in report.absent:
+        print(f"-- Warning: {name} was not checked: there is no such file")
+    for text in report.broken.values():
+        print(f"!! {text[0].upper()}{text[1:]}")
+    if built:
+        print("!! Citations that are not in the bibliography:")
+        for text in commit_check.describe(built):
+            print(f"   - {text}")
+    elif report.skipped or report.broken or report.absent:
+        print("-- Nothing is missing in what could be checked.")
+    else:
+        print("-- Every citation is in the bibliography.")
+    if drafts:
+        print("-- Drafts that no profile uses yet also cite sources that are not in it:")
+        for text in commit_check.describe(drafts):
+            print(f"   - {text}")
+    return not (built or report.broken)
 
 
 def warn_missing_metadata(input_paths: list[str]) -> None:
@@ -1808,7 +1938,7 @@ def warn_missing_metadata(input_paths: list[str]) -> None:
     hint = "" if name == "default" or (PROFILE and PROFILE.extends) else ', or add "extends": "default" to the profile'
 
     if not metadata.get("csl"):
-        bib_keys = _metadata_bibliography_keys(metadata)
+        bib_keys = _metadata_bibliography_keys(metadata, name)
         if any(key in bib_keys for _path, _line, key, _text in iter_citations(input_paths)):
             print(
                 f"-- Warning: profile '{name}' has citations but no citation style, so Pandoc uses its "
@@ -3520,8 +3650,18 @@ def main(argv: list[str] | None = None) -> None:
     env_profile = os.environ.get("BUILD_PROFILE", "").strip() or None
     requested_profile = cli_profile or env_profile
 
+    # These read the project without building it, so no profile is applied.
+    command = args[0].lower() if args else ""
+    if command == "check-citations":
+        sys.exit(0 if check_citations(cli_profile, as_json="--json" in args[1:]) else 1)
+    if command == "check-commit":
+        sys.exit(0 if commit_check.check(ROOT, bibliography_file_keys) else 1)
+    if command == "install-hook":
+        sys.exit(0 if commit_check.install_hook(ROOT) else 1)
+    if command == "check-zotero":
+        sys.exit(0 if zotero_check.check(ROOT, CONFIG, required=True) else 1)
+
     profile = load_build_profile(requested_profile)
-    apply_profile(profile)
 
     print(f"\n== iasp-build {__version__} ==")
     print(f"\n== Using build profile: {profile.name} ==")
@@ -3536,6 +3676,7 @@ def main(argv: list[str] | None = None) -> None:
 
     # pdf-check is read-only: bypass the build pipeline entirely
     if target == "pdf-check":
+        apply_profile(profile)
         pdf_arg = ROOT / extra[0] if extra else None
         passed = check_print_pdf(pdf_arg)
         sys.exit(0 if passed else 1)
@@ -3639,15 +3780,26 @@ def main(argv: list[str] | None = None) -> None:
             "pdf-screen, pdf-print, pdf-check [path], "
             "pdf-debug, pdf-debug-screen, pdf-debug-print, "
             "docx, rtf, pdf-chapters, draft-pdf-chapters, chapter <path>, "
-            "article <path> [output], articles, quote-playground, kdp-cover"
+            "article <path> [output], articles, quote-playground, kdp-cover, "
+            "check-citations, check-commit, check-zotero, install-hook"
         )
         sys.exit(1)
 
+    # Before anything generates files or runs the project's own scripts.
+    warnings: list[str] = []
+    if not zotero_check.check(ROOT, CONFIG, warnings=warnings):
+        sys.exit(1)
+    apply_profile(profile)
     maybe_sync_vscode_tasks()
     apply_layout_overrides_from_config()
     run_pre_build_hooks()
     update_build_metadata(build_stage)
-    action()
+    try:
+        action()
+    finally:
+        # Said once already, but by now a long way up.
+        for text in warnings:
+            print(f"\n-- Warning: {text}")
 
 
 if __name__ == "__main__":

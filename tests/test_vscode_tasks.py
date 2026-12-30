@@ -17,3 +17,12 @@ def test_workspace_virtual_environment_for_generated_tasks(tmp_path, monkeypatch
         assert task["command"] == "${workspaceFolder}/.venv/bin/python"
         assert task["windows"]["command"] == r"${workspaceFolder}\.venv\Scripts\python.exe"
     assert tasks[0]["options"]["env"] == {"BUILD_PROFILE": "${input:currentBuildProfile}"}
+
+
+def test_citation_tasks_are_optional():
+    def labels(auxiliary):
+        settings = {"outputs": [{"target": "pdf"}], "auxiliary": auxiliary}
+        return [task["label"] for task in vscode_tasks._build_payload(settings)["tasks"]]
+
+    assert labels({}) == ["Build pdf"]
+    assert labels({"citation_checks": True}) == ["Build pdf", "Check citations", "Check every commit"]
