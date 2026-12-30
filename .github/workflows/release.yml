@@ -7,7 +7,15 @@ name: Release
 # needs a trusted publisher on PyPI for this repository, workflow file
 # release.yml and environment "pypi".
 #
-# Two ways to cut a release:
+# The usual way to cut a release is from a checkout on a network with
+# provenance-mcp:
+#     python3 -m iasp_tooling.scripts.release patch
+# It commits a current match table, then starts this workflow. GitHub can't
+# reach that service, so here the table's age is only checked: a run from the
+# form stops when it is more than a week old, unless "old-table" is ticked.
+# That includes bump "none", which may need the tick to publish an old tag.
+#
+# Two other ways:
 #   * Actions → Release → Run workflow, choosing patch/minor/major. The
 #     workflow bumps pyproject.toml, commits "Release X.Y.Z" to main, and
 #     releases it.
@@ -26,6 +34,10 @@ on:
         type: choice
         options: [patch, minor, major, none]
         default: patch
+      old-table:
+        description: Release even if the saved match table is more than a week old
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: [pyproject.toml]
@@ -121,6 +133,20 @@ jobs:
             fi
             echo "Tag $TAG exists without a release; building from the tag."
             git checkout -q "$TAG"
+          fi
+
+      # Checks what will be published, which for an existing tag is the tag's
+      # table. A version bumped by hand is released as committed.
+      - name: Check the saved match table's age
+        if: steps.existing.outputs.skip != 'true' && !inputs.old-table
+        run: |
+          if python -m iasp_tooling.scripts.release check; then
+            exit 0
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            echo "::warning::This release ships an out-of-date match table."
+          else
+            echo "::error::The match table isn't known to be recent. Run 'python3 -m iasp_tooling.scripts.release' from a checkout, or tick old-table."
+            exit 1
           fi
 
       - name: Install Pandoc
