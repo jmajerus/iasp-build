@@ -62,6 +62,7 @@ KEYS = {
     "`@code` and ``a ` @code`` but @yes": ["yes"],
     "[t](https://x.org/@name) <https://x.org/@name> @yes": ["yes"],
     "[ref]: https://x.org/@name": [],
+    "Text[^1]\n\n[^1]: @smith2004 and [@jones2005].": ["smith2004", "jones2005"],
     "https://x.org/@name": ["name"],
 }
 

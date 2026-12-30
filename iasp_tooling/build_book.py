@@ -486,7 +486,7 @@ INCLUDE_PATH_PATTERN = re.compile(r'\{[^}\n]*\.include\b[^}\n]*\b(?:path|file|sr
 # Text in which an @ does not start a citation: inline code and link targets.
 # Pandoc does read one in a bare web address, such as https://x.org/@name.
 NOT_CITATION_TEXT = re.compile(
-    r'(`+)(?!`).+?(?<!`)\1(?!`)|<\w+:[^\s<>]*>|(?<=\])\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*|^\s*\[[^\]]+\]:\s*\S+'
+    r'(`+)(?!`).+?(?<!`)\1(?!`)|<\w+:[^\s<>]*>|(?<=\])\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*|^\s*\[(?!\^)[^\]]+\]:\s*\S+'
 )
 
 XHTML_NS = "http://www.w3.org/1999/xhtml"
