@@ -47,7 +47,10 @@ def _synced(table: dict[str, Any]) -> str:
 
 
 def _revision(table: dict[str, Any]) -> int:
-    return int(table["sources"].get("overlay", {}).get("revision") or 0)
+    revision = table["sources"].get("overlay", {}).get("revision") or 0
+    if not isinstance(revision, int):
+        raise SystemExit(f"The match table's overlay revision isn't a number: {revision!r}.")
+    return revision
 
 
 def _describe(table: dict[str, Any]) -> str:
@@ -66,15 +69,26 @@ def check_age(table: dict[str, Any], today: date | None = None) -> None:
         raise SystemExit(f"The match table's models were last synced {days} days ago ({_synced(table)}).")
 
 
+def _check_sections(new: dict[str, Any], saved: dict[str, Any], prefix: str = "") -> None:
+    """Refuse a table in which a section of the saved one is missing, malformed or less than half the size."""
+
+    for key, before in saved.items():
+        if not isinstance(before, (list, dict)):
+            continue
+        name, after = f"{prefix}{key}", new.get(key)
+        kinds = {type(row) for row in before} if isinstance(before, list) else set()
+        if type(after) is not type(before) or (kinds and any(type(row) not in kinds for row in after)):
+            raise SystemExit(f"The downloaded match table looks incomplete: its '{name}' section is missing or malformed.")
+        if len(after) < len(before) / 2:
+            raise SystemExit(f"The downloaded match table looks incomplete: {len(after)} {name}, down from {len(before)}.")
+        if isinstance(before, dict):
+            _check_sections(after, before, f"{name}.")
+
+
 def check_successor(new: dict[str, Any], saved: dict[str, Any]) -> None:
     """Refuse a table that is older than the saved one, or has lost a section or much of one."""
 
-    for key, before in saved.items():
-        after = new.get(key)
-        if type(after) is not type(before):
-            raise SystemExit(f"The downloaded match table looks incomplete: its '{key}' section is missing or malformed.")
-        if isinstance(before, (list, dict)) and len(after) < len(before) / 2:
-            raise SystemExit(f"The downloaded match table looks incomplete: {len(after)} {key}, down from {len(before)}.")
+    _check_sections(new, saved)
     if _synced(new) < _synced(saved) or _revision(new) < _revision(saved):
         raise SystemExit(
             f"The downloaded match table is older than the saved one: {_describe(new)}, against {_describe(saved)}."

@@ -104,11 +104,14 @@ def test_a_release_commits_the_current_table_and_starts_the_workflow(repo, capsy
     (json.dumps({key: value for key, value in _table().items() if key != "credit"}), "'credit' section is missing"),
     (json.dumps(_table(clients={})), "'clients' section is missing or malformed"),
     (json.dumps(_table(sources=[])), "'sources' section is missing or malformed"),
+    (json.dumps(_table(sources={**_table()["sources"], "modelsDev": []})), "'sources.modelsDev' section is missing or malformed"),
+    (json.dumps(_table(overlay=["Claude"] * len(SAVED["overlay"]))), "'overlay' section is missing or malformed"),
+    (json.dumps(_table(revision="new")), "isn't a number"),
     (json.dumps(_table(revision=4)), "older than the saved one"),
     (json.dumps(_table(TODAY - timedelta(days=31))), "older than the saved one"),
     (json.dumps(_table(TODAY - timedelta(days=8))), "synced 8 days ago"),
     (None, "Could not download"),
-], ids=["html", "schema", "incomplete", "no-credit", "clients", "sources", "revision", "date", "stale", "missing"])
+], ids=["html", "schema", "incomplete", "no-credit", "clients", "sources", "nested", "rows", "revision-type", "revision", "date", "stale", "missing"])
 def test_a_bad_table_commits_and_starts_nothing(repo, served, message):
     if served is not None:
         repo.served.write_text(served, encoding="utf-8")
