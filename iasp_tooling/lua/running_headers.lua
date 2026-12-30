@@ -33,6 +33,19 @@ local function latex_escape(text)
   end))
 end
 
+-- Level-1 headings become chapters (the builder's --top-level-division).
+local function starts_chapter(blocks)
+  local found = false
+  pandoc.walk_block(pandoc.Div(blocks), {
+    Header = function(h)
+      if h.level == 1 then
+        found = true
+      end
+    end,
+  })
+  return found
+end
+
 local function inject_running_head(blocks, label, clear_after)
   local inserted = false
 
@@ -50,7 +63,12 @@ local function inject_running_head(blocks, label, clear_after)
 
     table.insert(blocks, header_index + 1, pandoc.RawBlock("latex", set_now))
     if clear_after then
-      table.insert(blocks, pandoc.RawBlock("latex", "\\iaspClearRunningHead"))
+      if starts_chapter(blocks) then
+        table.insert(blocks, pandoc.RawBlock("latex", "\\iaspClearRunningHead"))
+      else
+        table.insert(blocks, 1, pandoc.RawBlock("latex", "\\iaspSaveRunningHead"))
+        table.insert(blocks, pandoc.RawBlock("latex", "\\iaspRestoreRunningHead"))
+      end
     end
     inserted = true
   end

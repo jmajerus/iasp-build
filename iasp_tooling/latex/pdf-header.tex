@@ -341,7 +341,7 @@
 % immediately can land on the wrong page. These flags hold what applies to the
 % page being filled. They are updated when a page is shipped out and when a
 % chapter or part starts on a new page.
-\newif\ifiaspHeadOverrideActive % between \iaspSetRunningHeadNow and \iaspClearRunningHead
+\newif\ifiaspHeadOverrideActive % from \iaspSetRunningHeadNow until the label ends
 \newif\ifiaspHeadOverridePage   % the page being filled has that label
 \newif\ifiaspAppendixHeads      % the page being filled is in the appendices
 \newcommand{\iaspHeadOverrideText}{}
@@ -371,6 +371,7 @@
   \iaspEndHeadOverride
   \iaspNextPartHeaderPendingfalse%%
   \gdef\iaspPartHeaderText{#1}%%
+  \gdef\iaspCurrentMark{#1}%%
   \iaspParthasvaluetrue%%
 }
 
@@ -491,19 +492,39 @@
   \iaspChapterMarkOverridePendingtrue%%
 }
 
-% Label the current page and those after it, until \iaspClearRunningHead or the
-% next chapter or part.
+% Label the current page and those after it, until \iaspRestoreRunningHead,
+% \iaspClearRunningHead, or the next chapter or part.
 \newcommand{\iaspSetRunningHeadNow}[1]{%%
   \gdef\iaspHeadOverrideText{#1}%%
   \global\iaspHeadOverrideActivetrue
   \global\iaspHeadOverridePagetrue
 }
 
+% The mark in force now, and the one to return to after a labelled block.
+\newcommand{\iaspCurrentMark}{}
+\newcommand{\iaspSavedMark}{}
+\newcommand{\iaspSaveRunningHead}{\global\let\iaspSavedMark\iaspCurrentMark}
+
 % End the label. The page being filled keeps it; the next one doesn't.
+% \iaspRestoreRunningHead is for a block inside a chapter: heads go back to what
+% they were at \iaspSaveRunningHead.
+\newcommand{\iaspRestoreRunningHead}{%%
+  \global\iaspHeadOverrideActivefalse
+  \global\let\iaspCurrentMark\iaspSavedMark
+  \expandafter\markboth\expandafter{\expandafter\unexpanded\expandafter{\iaspCurrentMark}}{}%%
+}
+
+% \iaspClearRunningHead is for a block that started a chapter of its own: its
+% title no longer applies, so heads fall back to the part.
 \newcommand{\iaspClearRunningHead}{%%
   \global\iaspHeadOverrideActivefalse
   \gdef\iaspLastChapterMark{}%%
-  \markboth{}{}%%
+  \ifiaspParthasvalue
+    \global\let\iaspCurrentMark\iaspPartHeaderText
+  \else
+    \gdef\iaspCurrentMark{}%%
+  \fi
+  \expandafter\markboth\expandafter{\expandafter\unexpanded\expandafter{\iaspCurrentMark}}{}%%
 }
 
 % Use chapter titles for \leftmark (no section marks in header)
@@ -512,16 +533,19 @@
   \iaspApplyNextPartHeader%% ensure deferred part headers activate after the prior page flushes
   \ifiaspChapterMarkOverridePending%%
     \gdef\iaspLastChapterMark{\unexpanded{\iaspChapterMarkOverrideText}}%%
+    \global\let\iaspCurrentMark\iaspChapterMarkOverrideText
     \markboth{\unexpanded{\iaspChapterMarkOverrideText}}{}%%
     \iaspChapterMarkOverridePendingfalse%%
   \else%%
     \gdef\iaspLastChapterMark{\unexpanded{#1}}%%
+    \gdef\iaspCurrentMark{#1}%%
     \markboth{\unexpanded{#1}}{}%%
   \fi%%
   \iaspChapterMarkSeentrue%%
 }
 \renewcommand{\sectionmark}[1]{%%
   \gdef\iaspLastSectionMark{#1}%%
+  \gdef\iaspCurrentMark{#1}%%
   \markboth{#1}{}%%
 }
 

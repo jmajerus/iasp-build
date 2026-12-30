@@ -49,6 +49,18 @@ def test_persist_is_kept_and_unlabelled_blocks_are_unchanged():
     assert "RunningHead" not in _latex("::: {.toc}\n# H\n:::\n")
 
 
+@requires_pandoc
+def test_block_inside_a_chapter_brings_the_earlier_head_back():
+    latex = _latex('::: {.bridge data-running-head="Mid"}\n## Section\n\nText.\n:::\n')
+    order = [
+        latex.index(part)
+        for part in ("\\iaspSaveRunningHead", "\\begin{bridgeheadblock}", "Section", "\\iaspSetRunningHeadNow{Mid}",
+                     "\\end{bridgeheadblock}", "\\iaspRestoreRunningHead")
+    ]
+    assert order == sorted(order)
+    assert "\\iaspClearRunningHead" not in latex
+
+
 FILLER = "".join(f"Paragraph {i}.\n\n" for i in range(60))  # more than one page
 
 PAGES = {
@@ -63,32 +75,42 @@ PAGES = {
 }
 
 
+class Pages:
+    """The built PDF's pages, found by a marker in their text."""
+
+    def __init__(self, root: Path, sources: dict[str, str], scope: str):
+        for name, text in sources.items():
+            (root / f"{name}.md").write_text(text, encoding="utf-8")
+        (root / "book-order.txt").write_text("".join(f"{name}.md\n" for name in sources), encoding="utf-8")
+        (root / "metadata.yaml").write_text(
+            "title: T\nlang: en-US\ndocumentclass: book\nclassoption: [oneside]\n", encoding="utf-8"
+        )
+        (root / "iasp-config.yaml").write_text(
+            "toc:\n  enabled: false\nlayout:\n  running_headers:\n    body: true\n    appendices: true\n"
+            f"    scope: {scope}\n    appendix_scope: chapter\n",
+            encoding="utf-8",
+        )
+        env = {k: v for k, v in os.environ.items() if k not in {"IASP_CONFIG_PATH", "BUILD_PROFILE"}}
+        result = subprocess.run(
+            [sys.executable, "-m", "iasp_tooling.cli", "--project-root", str(root), "pdf"],
+            cwd=root, env=env | {"PYTHONPATH": str(CHECKOUT)}, capture_output=True, text=True,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        pdf = next((root / "build").glob("*.pdf"))
+        text = subprocess.run(["pdftotext", "-layout", str(pdf), "-"], check=True, capture_output=True, text=True).stdout
+        self.pages = text.split("\f")
+
+    def page(self, marker: str) -> int:
+        return next(i for i, content in enumerate(self.pages) if marker in content)
+
+    def head(self, number: int) -> str:
+        return next((line.strip() for line in self.pages[number].splitlines() if line.strip()), "")
+
+
 @requires_pdf_tools
 def test_each_page_shows_its_own_head(tmp_path):
-    for name, text in PAGES.items():
-        (tmp_path / f"{name}.md").write_text(text, encoding="utf-8")
-    (tmp_path / "book-order.txt").write_text("".join(f"{name}.md\n" for name in PAGES), encoding="utf-8")
-    (tmp_path / "metadata.yaml").write_text("title: T\nlang: en-US\ndocumentclass: book\nclassoption: [oneside]\n", encoding="utf-8")
-    (tmp_path / "iasp-config.yaml").write_text(
-        "toc:\n  enabled: false\nlayout:\n  running_headers:\n    body: true\n    appendices: true\n"
-        "    scope: part\n    appendix_scope: chapter\n",
-        encoding="utf-8",
-    )
-    env = {k: v for k, v in os.environ.items() if k not in {"IASP_CONFIG_PATH", "BUILD_PROFILE"}}
-    result = subprocess.run(
-        [sys.executable, "-m", "iasp_tooling.cli", "--project-root", str(tmp_path), "pdf"],
-        cwd=tmp_path, env=env | {"PYTHONPATH": str(CHECKOUT)}, capture_output=True, text=True,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    pdf = next((tmp_path / "build").glob("*.pdf"))
-    text = subprocess.run(["pdftotext", "-layout", str(pdf), "-"], check=True, capture_output=True, text=True).stdout
-    pages = text.split("\f")
-
-    def page(marker: str) -> int:
-        return next(i for i, content in enumerate(pages) if marker in content)
-
-    def head(number: int) -> str:
-        return next((line.strip() for line in pages[number].splitlines() if line.strip()), "")
+    built = Pages(tmp_path, PAGES, scope="part")
+    page, head = built.page, built.head
 
     # Before the appendices, heads name the part.
     start, end = page("CONTENTS"), page("TOC-END")
@@ -105,3 +127,30 @@ def test_each_page_shows_its_own_head(tmp_path):
     # No chapter follows the contents yet, so the part is named instead.
     assert head(page("AFTER2-END")) == "Part Two"
     assert head(page("LAST-START")) == "Last Chapter"
+
+
+def _labelled_block(name: str) -> str:
+    return (
+        f'::: {{.bridge data-running-head="{name} label"}}\n## {name} section\n\n{FILLER}{name}-BLOCK-END\n:::\n\n'
+        f"{FILLER}{name}-AFTER-END\n"
+    )
+
+
+@requires_pdf_tools
+@pytest.mark.parametrize(("scope", "body_head"), [("chapter", "Chapter One"), ("part", "Part One")])
+def test_heads_return_after_a_block_inside_a_chapter(tmp_path, scope, body_head):
+    built = Pages(tmp_path, {
+        "part": "::: {.part}\n# Part One\n:::\n",
+        "toc": f'::: {{.frontmatter .toc data-running-head="Contents label"}}\n# CONTENTS\n\n{FILLER}\n:::\n\n{FILLER}TOC-AFTER-END\n',
+        "chapter": f"# Chapter One\n\n{FILLER}\n" + _labelled_block("Body"),
+        "appendix": f"::: {{.appendix}}\n# Appendix One\n\n{FILLER}\n:::\n\n" + _labelled_block("Appendix"),
+    }, scope=scope)
+
+    # The contents started a chapter of its own, so the part is named after it.
+    assert built.head(built.page("TOC-AFTER-END")) == "Part One"
+    for name, expected in (("Body", body_head), ("Appendix", "Appendix One")):
+        end = built.page(f"{name}-BLOCK-END")
+        after = built.page(f"{name}-AFTER-END")
+        assert after > end
+        assert built.head(end) == f"{name} label"
+        assert {built.head(n) for n in range(end + 1, after + 1)} == {expected}

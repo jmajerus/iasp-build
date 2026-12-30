@@ -118,7 +118,7 @@ To give one block its own head, set `data-running-head` on it. The generated tab
 :::
 ```
 
-The label starts on the page being filled and stays through the page where the block ends. The pages after it go back to the usual head: the part or the chapter, depending on `scope` and `appendix_scope`. In the appendix sequence, that is the part until the next chapter starts. Add `data-running-head-persist="true"` to keep the label until the next chapter or part.
+The label starts on the page being filled and stays through the page where the block ends. The pages after it go back to the head that was there before. If the block starts its own chapter, as a table of contents does, they show the part until the next chapter or section heading sets a new head. Add `data-running-head-persist="true"` to keep the label until the next chapter or part.
 
 The reference section that citeproc generates (titled by `reference-section-title`) gets its own running head, using that title. Because citeproc builds the section only after the other Lua filters have run, `references_running_head.lua` is added right after `--citeproc` to set it.
 
