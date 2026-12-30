@@ -14,6 +14,13 @@ name: Release
 #   * Bump the version in pyproject.toml yourself and merge it to main.
 #     The push starts this workflow, which releases the new version.
 #
+# A run from the form also refreshes the saved provenance match table, which
+# people without a provenance-mcp service depend on, and commits it with the
+# version. If the current table can't be downloaded, the release stops; tick
+# "saved-table" to release with the table already in the repo. A version you
+# bump yourself is released as committed, with a warning if its table is out
+# of date. The "Match table" workflow tests the download without releasing.
+#
 # Running it with bump "none" publishes the version already on main, or
 # backfills a release for an existing tag that has none (it builds from
 # the tag, not from main).
@@ -26,6 +33,10 @@ on:
         type: choice
         options: [patch, minor, major, none]
         default: patch
+      saved-table:
+        description: Release with the saved match table, without downloading the current one
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: [pyproject.toml]
@@ -86,6 +97,12 @@ jobs:
           print(f"Bumped to {new}")
           EOF
 
+      # Before the tests, so they run against the table that ships. The commit
+      # below includes it.
+      - name: Refresh the saved match table
+        if: github.event_name == 'workflow_dispatch' && inputs.bump != 'none' && !inputs.saved-table
+        run: python -m iasp_tooling.scripts.refresh_match_table
+
       - name: Read version
         id: version
         run: |
@@ -122,6 +139,10 @@ jobs:
             echo "Tag $TAG exists without a release; building from the tag."
             git checkout -q "$TAG"
           fi
+
+      - name: Check the committed match table
+        if: steps.existing.outputs.skip != 'true' && github.event_name == 'push'
+        run: python -m iasp_tooling.scripts.refresh_match_table --check || echo "::warning::Could not check whether the saved match table is current."
 
       - name: Install Pandoc
         if: steps.existing.outputs.skip != 'true'

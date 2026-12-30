@@ -1,0 +1,23 @@
+name: Match table
+
+# Tests, without releasing anything, that GitHub can download the match table
+# a release would ship, and says whether the saved one is out of date.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download and compare
+        run: python -m iasp_tooling.scripts.refresh_match_table --check
