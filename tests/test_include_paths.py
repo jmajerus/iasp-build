@@ -37,6 +37,9 @@ REFUSED = [
     "folder-out/note.md",
     "parts/nope.md",
     "{base}/project-notes/nope.md",
+    ".env",
+    "link-hidden.md",
+    ".private/note.md",
 ]
 
 
@@ -55,6 +58,8 @@ def project(tmp_path):
         "project/it's parts/é ’two’.md": "Text with a typographic path.\n",
         "project/mixed/kept.md": "Text kept from the folder.\n",
         "project/list.txt": "parts/one.md\n",
+        "project/.env": "Outside text.\n",
+        "project/.private/note.md": "Outside text.\n",
         "project-notes/note.md": "Outside text.\n",
         "project-notes/list.txt": "parts/one.md\n",
     }.items():
@@ -66,6 +71,7 @@ def project(tmp_path):
         "link-in.md": "parts/one.md",
         "folder-in": "parts",
         "link-out.md": "../project-notes/note.md",
+        "link-hidden.md": ".env",
         "link-link-out.md": "link-out.md",
         "folder-out": "../project-notes",
         "mixed/linked.md": "../../project-notes/note.md",
@@ -139,6 +145,12 @@ def test_a_document_outside_the_project_can_include_from_its_own_folder(project)
     directives = [include(f'path="{project}/articles/sibling.md"'), include(f'path="{project}/parts/one.md"')]
     output = pandoc(project, *directives, cwd=project.parent / "project-notes")
     assert "Text beside the article." in output and PART not in output
+
+
+@requires_pandoc
+def test_a_document_in_a_hidden_folder_can_include_from_it(project):
+    output = pandoc(project, include('path=".private/note.md"'), name=".private/article.md")
+    assert output.strip() == "Outside text."
 
 
 def test_the_ghost_export_has_the_same_limits(project):
