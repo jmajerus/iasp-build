@@ -19,6 +19,7 @@ from iasp_tooling.paths import project_root
 ROOT = project_root()
 
 from iasp_tooling.lib import config as iasp_config
+from iasp_tooling.lib.include_paths import is_allowed, resolve_include
 from iasp_tooling.lib.order_sources import BookOrderData, load_book_order, normalize_path
 from iasp_tooling.lib.container_walker import ContainerNode, walk_order_entries
 from iasp_tooling.lib.snapshot_renderer import (
@@ -297,22 +298,7 @@ def _attr_get(attrs: dict[str, str], *candidates: str) -> str | None:
 
 
 def _resolve_include_path(raw_value: str | None, parent_dir: Path) -> Path | None:
-    if not raw_value:
-        return None
-
-    candidate = Path(raw_value)
-    if candidate.is_absolute():
-        return candidate
-
-    root_candidate = (ROOT / candidate).resolve()
-    if root_candidate.exists():
-        return root_candidate
-
-    fallback = (parent_dir / candidate).resolve()
-    if fallback.exists():
-        return fallback
-
-    return root_candidate
+    return resolve_include(raw_value, ROOT, parent_dir) if raw_value else None
 
 
 def _list_directory_targets(directory: Path) -> list[Path]:
@@ -321,7 +307,7 @@ def _list_directory_targets(directory: Path) -> list[Path]:
     files = [
         path
         for path in directory.iterdir()
-        if path.is_file() and path.suffix.lower() in VALID_MARKDOWN_EXTENSIONS
+        if path.is_file() and path.suffix.lower() in VALID_MARKDOWN_EXTENSIONS and is_allowed(path, ROOT, directory)
     ]
     files.sort(key=lambda path: path.name.lower())
     return files

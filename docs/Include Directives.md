@@ -130,7 +130,7 @@ Include raw file contents as a code block:
 
 1. **Syntax**: Always use `{.include ...}` braces on the opener so Pandoc parses it as a Div.
 2. **Recursion**: Recursive includes are blocked; missing files raise warnings.
-3. **Paths**: Relative to project root; absolute paths also work.
+3. **Paths**: Relative to project root; absolute paths also work. Either way, the file must be in the project folder or in the folder of the document being built, after `..` and symbolic links are resolved. Anything else is treated as a missing file. On macOS and Linux this needs the standard `realpath` and `xargs` commands; on Windows, symbolic links are not resolved.
 
 ---
 

@@ -537,7 +537,7 @@ When an appendix or chapter needs to pull in reusable fragments (e.g., subchapte
 :::
 ````
 
-- The `path`/`file`/`src` attribute accepts a project-root–relative path (absolute paths work too). Add `mode="dir"` or use the `dir` attribute to sequentially include every `.md/.markdown` file in a folder (alphabetical order).
+- The `path`/`file`/`src` attribute accepts a project-root–relative path (absolute paths work too, inside the project folder or the document's own folder). Add `mode="dir"` or use the `dir` attribute to sequentially include every `.md/.markdown` file in a folder (alphabetical order).
 - The Lua filter reads the referenced Markdown, parses it, and splices the resulting blocks into the document before any other semantic processing. That means wrappers like `::: sidebar` inside the included file behave exactly as if they were written inline.
 - Recursive includes are blocked, and missing files raise a readable warning in the build log.
 - Directory includes now drop a horizontal rule between each file to make the seams visible while we iterate on formatting. Set `separator="none"` (or `sep="none"`) on the include block if you need a seamless merge.
