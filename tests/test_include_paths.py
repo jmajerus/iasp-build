@@ -44,6 +44,9 @@ REFUSED = [
 def project(tmp_path):
     """A project, and a folder beside it whose name starts like the project's."""
 
+    if os.name == "nt":
+        pytest.skip("needs symbolic links, which the filter does not resolve on Windows")
+
     for name, text in {
         "project/articles/article.md": "",
         "project/articles/sibling.md": "Text beside the article.\n",
