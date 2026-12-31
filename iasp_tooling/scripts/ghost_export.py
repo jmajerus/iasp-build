@@ -32,6 +32,7 @@ from typing import Union
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from iasp_tooling.lib.include_paths import resolve_include
 from iasp_tooling.paths import project_root
 
 PROJECT_ROOT = project_root()
@@ -580,6 +581,7 @@ def rewrite_bracketed_spans(body: str) -> str:
 class GhostExporter:
     def __init__(self, root: Path):
         self.root = root
+        self._source_dir = root
 
     # ------------------------------------------------------------------
     # Public entry point
@@ -604,6 +606,7 @@ class GhostExporter:
         text = path.read_text(encoding="utf-8")
         lines = _normalize_fences(text.splitlines())
         nodes = parse_lines(lines)
+        self._source_dir = path.parent
         return rewrite_bracketed_spans(self._render_mixed(nodes, path.parent))
 
     def _load_ai_metadata(self, path: Path) -> dict[str, object]:
@@ -913,13 +916,8 @@ class GhostExporter:
             return "<!-- empty include path -->"
         # Try project-root-relative first (matching Pandoc CWD behaviour),
         # then fall back to base_dir-relative for includes within nested files.
-        candidate_root = (self.root / path_str).resolve()
-        candidate_rel = (base_dir / path_str).resolve()
-        if candidate_root.exists():
-            inc_path = candidate_root
-        elif candidate_rel.exists():
-            inc_path = candidate_rel
-        else:
+        inc_path = resolve_include(path_str, self.root, self._source_dir, base_dir)
+        if inc_path is None:
             return f"<!-- include not found: {path_str} -->"
         inc_text = inc_path.read_text(encoding="utf-8")
         inc_nodes = parse_lines(_normalize_fences(inc_text.splitlines()))
